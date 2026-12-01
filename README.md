@@ -25,7 +25,7 @@ From the repository root:
 make MODE=release
 ```
 
-This creates `./log-viewer`. To choose a compiler explicitly:
+This creates `./log-viewer` in the repository root. To choose a compiler explicitly:
 
 ```sh
 make CC=gcc-16 MODE=release
