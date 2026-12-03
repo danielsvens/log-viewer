@@ -173,3 +173,8 @@ help:
 gui:
 	cmake -S src/gui -B build/gui -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=$(CC) $(GUI_CMAKE_ARGS)
 	cmake --build build/gui --parallel 4
+
+.PHONY: gui-test
+gui-test: gui
+	cmake --build build/gui --target gui-test --parallel 4
+	build/gui/gui-test

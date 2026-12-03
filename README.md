@@ -10,6 +10,24 @@ scrollable detail view.
 - Filter by log level, plain text, regular expressions, or chained JSON conditions.
 - Browse the complete log history without a fixed record limit.
 
+## Native GUI
+
+Build the optional Raven frontend with CMake and a C23 compiler. The first build fetches the pinned Raven dependency. The interactive window uses Vulkan.
+
+```sh
+make gui
+build/gui/log-viewer-gui logs/ --filter '~error|warn'
+```
+
+Launch without inputs to choose files, directories, or container targets in the window. Piped stdin opens directly. The GUI accepts the same file, stdin, Docker, and Kubernetes inputs and startup options as the terminal viewer. Each filter tab keeps its query, severity levels, source, selection, and follow setting. Double-click a row or press Enter to inspect the full record. Press F1 for keyboard help.
+
+Run `make gui-test` for headless interaction tests. The following commands measure indexing, distant row jumps, idle CPU, memory, and filtering on a generated workload.
+
+```sh
+python3 benchmarks/generate.py /tmp/gui-bench.log --lines 2000000
+build/gui/gui-test --benchmark /tmp/gui-bench.log 2000000
+```
+
 ## Build manually
 
 Requires:
@@ -312,7 +330,7 @@ The source folders define module boundaries within the existing C executable:
 - `src/app/` and `src/main.c`: command-line parsing, source/search setup, signal
   handling, headless dump output, and frontend dispatch. Application headers live
   in `include/log_viewer/app/`.
-- `src/gui/`: reserved for a future GUI frontend that consumes core directly.
+- `src/gui/`: Raven window, source explorer, filter tabs, keyboard controls, record inspector, and bounded virtual table cache.
 
 Dependencies flow from the application to a frontend and core, and from each
 frontend to core. Core must not include frontend or application headers. Frontends
