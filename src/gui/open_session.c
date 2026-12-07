@@ -140,7 +140,6 @@ static void add_kube(Rid button, void *data) {
     return;
   }
 
-  /* Use the same target and history validation as the command line. */
   char *argv[] = { "log-viewer", "--kube", (char *)target, "--kube-tail", (char *)Rtext_input_get_text(chooser->kube_tail) };
   Options parsed;
   if (options_parse(&parsed, 5, argv) != OPTIONS_RUN) {

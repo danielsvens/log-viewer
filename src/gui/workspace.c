@@ -351,9 +351,8 @@ void workspace_refresh(Gui *gui) {
     gui->shown = count;
   } else if (update.repaint) Rwidget_invalidate(gui->table);
 
-  /* Keep the scroll position while the first results arrive in batches. */
-  bool position = gui->restore ? !status.searching : tab->follow && changed;
-  if (count && position) {
+  bool position_selection = gui->restore ? !status.searching : tab->follow && changed;
+  if (count && position_selection) {
     int row = tab->follow ? count - 1 : tab->selected;
     if (row < 0) row = 0;
     workspace_move_selection(gui, row, tab->follow);

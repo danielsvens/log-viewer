@@ -12,16 +12,23 @@ scrollable detail view.
 
 ## Native GUI
 
-Build the optional Raven frontend with CMake and a C23 compiler. The first build fetches the pinned Raven dependency. The interactive window uses Vulkan.
+The GUI uses Raven and Vulkan. Build it with CMake and a C23 compiler. The first
+build fetches Raven.
 
 ```sh
 make gui
 build/gui/log-viewer-gui logs/ --filter '~error|warn'
 ```
 
-Launch without inputs to choose files, directories, or container targets in the window. Piped stdin opens directly. The GUI accepts the same file, stdin, Docker, and Kubernetes inputs and startup options as the terminal viewer. Each filter tab keeps its query, severity levels, source, selection, and follow setting. Double-click a row or press Enter to inspect the full record. Press F1 for keyboard help.
+Launch without arguments to choose files, directories, Docker containers, or
+Kubernetes targets. The GUI accepts the terminal viewer's input options,
+including piped standard input.
 
-Run `make gui-test` for headless interaction tests. The following commands measure indexing, distant row jumps, idle CPU, memory, and filtering on a generated workload.
+Each tab keeps its query, log levels, source, selection, and follow setting.
+Double-click a row or press Enter to inspect the full record. Press F1 for help.
+
+Run `make gui-test` to build and run the GUI tests without a display. Then run
+the benchmark on a generated log file.
 
 ```sh
 python3 benchmarks/generate.py /tmp/gui-bench.log --lines 2000000
@@ -338,5 +345,5 @@ must not depend on each other. The application owns the search session and signa
 handlers; the TUI borrows that session and observes the application's cancellation
 flag while owning its own terminal lifecycle.
 
-The Makefile lists each module's sources separately so future GUI sources are not
-implicitly compiled or linked into the terminal executable.
+Use `make gui` to build the Raven executable. The default target builds the
+terminal executable.

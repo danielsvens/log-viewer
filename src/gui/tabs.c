@@ -137,7 +137,6 @@ GuiTabs *tabs_create(Rid parent, const GuiTab *initial, void (*changed)(void *),
   Rtab_view_set_documents(tabs->view, R_TRUE);
   Rpanel_set_spacing(tabs->row, GUI_SPACE_CONTROL);
   Rslot_set_valign(add, R_VALIGN_CENTER);
-  /* Only the tab strip is visible. The caller owns the shared log table below it. */
   Rwidget_set_size(tabs->view, -1, Rwidget_get_metric(tabs->view, R_METRIC_CONTROL_HEIGHT) + 10);
   Rslot_set_fill(tabs->view, 1);
   Rbutton_set_clicked_callback(add, new_clicked, tabs);
