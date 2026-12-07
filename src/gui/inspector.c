@@ -1,4 +1,6 @@
 #include "inspector.h"
+#include "log_style.h"
+#include "spacing.h"
 #include "log_viewer/core/json_support.h"
 
 #include <stdio.h>
@@ -12,6 +14,11 @@ struct Inspector {
   size_t match;
   bool skip_slash_text;
 };
+
+static void show_status(Inspector *inspector, const char *text) {
+  Rlabel_set_text(inspector->status, text);
+  Rwidget_set_visibility(inspector->status, *text ? R_VISIBLE : R_COLLAPSED);
+}
 
 static const char *find_previous(const char *text, const char *query, size_t current) {
   const char *previous = nullptr;
@@ -45,7 +52,7 @@ static void find_match(Inspector *inspector, bool backward) {
   }
 
   if (!match) {
-    Rlabel_set_text(inspector->status, "No match");
+    show_status(inspector, "No match");
     return;
   }
 
@@ -64,7 +71,7 @@ static void find_match(Inspector *inspector, bool backward) {
 
   char status[48];
   snprintf(status, sizeof(status), "Line %d", line + 1);
-  Rlabel_set_text(inspector->status, status);
+  show_status(inspector, status);
 }
 
 static void query_changed(Rid input, const char *text, void *data) {
@@ -74,7 +81,7 @@ static void query_changed(Rid input, const char *text, void *data) {
 
   inspector->match = SIZE_MAX;
   Rtext_editor_set_cursor(inspector->editor, 0, 0);
-  Rlabel_set_text(inspector->status, "");
+  show_status(inspector, "");
 }
 
 static void query_committed(Rid input, const char *text, void *data) {
@@ -123,8 +130,8 @@ Inspector *inspector_create(Rid parent, Rid log_table) {
   inspector->copy = Rwidget_add_child(bar, Rbutton_create("Copy record"));
   inspector->dismiss = Rwidget_add_child(bar, Rbutton_create("Dismiss"));
 
-  inspector->status = Rwidget_add_child(inspector->panel, Rlabel_create(""));
   inspector->editor = Rwidget_add_child(inspector->panel, Rtext_editor_create(nullptr));
+  inspector->status = Rwidget_add_child(inspector->panel, Rlabel_create(""));
 
   if (inspector->input == R_INVALID_ID || inspector->previous == R_INVALID_ID || inspector->next == R_INVALID_ID || inspector->copy == R_INVALID_ID ||
       inspector->dismiss == R_INVALID_ID || inspector->status == R_INVALID_ID || inspector->editor == R_INVALID_ID) {
@@ -133,9 +140,13 @@ Inspector *inspector_create(Rid parent, Rid log_table) {
   }
 
   Rslot_set_fill(inspector->panel, 1.0f);
+  Rslot_set_padding(inspector->panel, 0, GUI_SPACE_SECTION, 0, 0);
   Rslot_set_fill(inspector->editor, 1.0f);
   Rslot_set_fill(inspector->input, 1.0f);
-  Rpanel_set_spacing(bar, 4);
+  Rpanel_set_spacing(inspector->panel, GUI_SPACE_CONTROL);
+  Rpanel_set_spacing(bar, GUI_SPACE_CONTROL);
+  Rslot_set_padding(inspector->copy, GUI_SPACE_SMALL, 0, 0, 0);
+  Rbutton_set_style(inspector->dismiss, R_BUTTON_FLAT);
   Rtext_editor_set_read_only(inspector->editor, R_TRUE);
   Rtext_editor_set_font(inspector->editor, Rfont_get_monospace(), 0);
 
@@ -160,12 +171,23 @@ void inspector_show(Inspector *inspector, const char *record) {
   inspector->record = copy;
   inspector->match = SIZE_MAX;
 
-  char *formatted = copy ? json_format_message(copy) : nullptr;
+  char *formatted = copy ? json_pretty_print(copy) : nullptr;
+  Rtext_editor_set_language(inspector->editor, formatted ? "JSON" : nullptr);
+  Rwidget_clear_color(inspector->editor, R_COLOR_TEXT);
+
+  if (copy && !formatted) {
+    JsonWorkspace json = { 0 };
+    LogLevel level;
+    if (log_level_detect(copy, strlen(copy), &json, &level) && (level == LOG_LEVEL_ERROR || level == LOG_LEVEL_WARN))
+      log_style_severity_text(inspector->editor, level);
+    json_workspace_destroy(&json);
+  }
+
   Rtext_editor_set_text(inspector->editor, formatted ? formatted : copy);
   free(formatted);
 
   Rtext_input_set_text(inspector->input, "");
-  Rlabel_set_text(inspector->status, copy ? "" : "Unable to load record");
+  show_status(inspector, copy ? "" : "Unable to load record");
   inspector->skip_slash_text = false;
   Rwidget_set_visibility(inspector->panel, R_VISIBLE);
   Rwidget_focus(inspector->editor);

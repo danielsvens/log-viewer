@@ -1,4 +1,5 @@
 #include "explorer.h"
+#include "spacing.h"
 #include "log_viewer/core/source_tree.h"
 
 #include <limits.h>
@@ -162,7 +163,9 @@ Explorer *explorer_create(Rid workspace, ExplorerCallback callback, void *contex
   explorer->context = context;
 
   Rslot_set_fill(explorer->pane, 0.22f);
-  Rslot_set_padding(header, 12, 8, 12, 8);
+  Rslot_set_padding(header, GUI_SPACE_CONTROL, 0, GUI_SPACE_CONTROL, GUI_SPACE_CONTROL);
+  Rpanel_set_spacing(header, GUI_SPACE_CONTROL);
+  Rslot_set_valign(heading, R_VALIGN_CENTER);
   Rslot_set_fill(heading, 1.0f);
   Rslot_set_fill(explorer->tree, 1.0f);
   Rbutton_set_clicked_callback(button, reconnect, explorer);

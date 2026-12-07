@@ -1,4 +1,5 @@
 #include "open_session.h"
+#include "spacing.h"
 
 #include <Raven.h>
 #include <limits.h>
@@ -13,6 +14,11 @@ typedef struct {
   Rid files, folder, container, target, context, namespace_input, docker_tail, kube_tail;
   bool accepted, cancelled;
 } Chooser;
+
+static void show_status(Chooser *chooser, const char *text) {
+  Rlabel_set_text(chooser->status, text);
+  Rwidget_set_visibility(chooser->status, *text ? R_VISIBLE : R_COLLAPSED);
+}
 
 static void free_input(InputSpec *input) {
   free((char *)input->value);
@@ -65,7 +71,7 @@ static bool append_input(Chooser *chooser, InputSpec spec, const char *label) {
   }
 
   inputs[chosen->input_count++] = copy;
-  Rlabel_set_text(chooser->status, "");
+  show_status(chooser, "");
   return true;
 }
 
@@ -86,12 +92,12 @@ static void browse(Rid button, void *data) {
     const char *path = Rfile_dialog_get_result(i);
     struct stat info;
     if (!path || stat(path, &info) || (files ? !S_ISREG(info.st_mode) : !S_ISDIR(info.st_mode)) || access(path, files ? R_OK : R_OK | X_OK)) {
-      Rlabel_set_text(chooser->status, "Choose a readable file or directory.");
+      show_status(chooser, "Choose a readable file or directory.");
       break;
     }
 
     if (!append_input(chooser, (InputSpec){ .kind = INPUT_PATH, .value = path }, path)) {
-      Rlabel_set_text(chooser->status, "Unable to add this path.");
+      show_status(chooser, "Unable to add this path.");
       break;
     }
   }
@@ -104,13 +110,13 @@ static void add_container(Rid button, void *data) {
   const char *alnum = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 
   if (!*name || !strchr(alnum, *name) || name[strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")]) {
-    Rlabel_set_text(chooser->status, "Enter a Docker container name or ID.");
+    show_status(chooser, "Enter a Docker container name or ID.");
     return;
   }
 
   char *label = nullptr;
   if (asprintf(&label, "Docker · %s", name) < 0 || !append_input(chooser, (InputSpec){ .kind = INPUT_DOCKER, .value = name }, label)) {
-    Rlabel_set_text(chooser->status, "Unable to add this container.");
+    show_status(chooser, "Unable to add this container.");
   } else {
     Rtext_input_set_text(chooser->container, "");
   }
@@ -126,11 +132,11 @@ static void add_kube(Rid button, void *data) {
 
   size_t length = strlen(ns);
   if (length && (length > 63 || *ns == '-' || ns[length - 1] == '-' || ns[strspn(ns, "abcdefghijklmnopqrstuvwxyz0123456789-")])) {
-    Rlabel_set_text(chooser->status, "Enter a valid Kubernetes namespace.");
+    show_status(chooser, "Enter a valid Kubernetes namespace.");
     return;
   }
   if (*context && (context[strspn(context, " \t")] == '\0' || strpbrk(context, "\r\n\t"))) {
-    Rlabel_set_text(chooser->status, "Enter a Kubernetes context name.");
+    show_status(chooser, "Enter a Kubernetes context name.");
     return;
   }
 
@@ -138,7 +144,7 @@ static void add_kube(Rid button, void *data) {
   char *argv[] = { "log-viewer", "--kube", (char *)target, "--kube-tail", (char *)Rtext_input_get_text(chooser->kube_tail) };
   Options parsed;
   if (options_parse(&parsed, 5, argv) != OPTIONS_RUN) {
-    Rlabel_set_text(chooser->status, parsed.error[0] ? parsed.error : "Unable to add this target.");
+    show_status(chooser, parsed.error[0] ? parsed.error : "Unable to add this target.");
     free(parsed.inputs);
     return;
   }
@@ -147,7 +153,7 @@ static void add_kube(Rid button, void *data) {
   spec.kube_namespace = *ns ? ns : nullptr;
   spec.kube_context = *context ? context : nullptr;
   if (append_input(chooser, spec, target)) Rtext_input_set_text(chooser->target, "");
-  else Rlabel_set_text(chooser->status, "Unable to add this target.");
+  else show_status(chooser, "Unable to add this target.");
   free(parsed.inputs);
 }
 
@@ -169,13 +175,13 @@ static void open_session(Rid button, void *data) {
   Chooser *chooser = data;
   Options *chosen = &chooser->chosen;
   if (!chosen->input_count) {
-    Rlabel_set_text(chooser->status, "Add at least one source.");
+    show_status(chooser, "Add at least one source.");
     return;
   }
 
   const char *tail = Rtext_input_get_text(chooser->docker_tail);
   if (!*tail || (strcmp(tail, "all") && tail[strspn(tail, "0123456789")])) {
-    Rlabel_set_text(chooser->status, "Docker history must be a nonnegative integer or all.");
+    show_status(chooser, "Docker history must be a nonnegative integer or all.");
     return;
   }
 
@@ -184,7 +190,7 @@ static void open_session(Rid button, void *data) {
   if (!paths || !docker_tail) {
     free(paths);
     free(docker_tail);
-    Rlabel_set_text(chooser->status, "Unable to open these sources.");
+    show_status(chooser, "Unable to open these sources.");
     return;
   }
 
@@ -204,7 +210,7 @@ static void cancel(Rid button, void *data) {
 
 static Rid add_row(Rid root) {
   Rid row = Rwidget_add_child(root, Rwidget_create(R_WIDGET_HBOX));
-  Rpanel_set_spacing(row, 8);
+  Rpanel_set_spacing(row, GUI_SPACE_CONTROL);
   return row;
 }
 
@@ -214,8 +220,10 @@ static Rid add_button(Rid row, const char *text, RButtonClickedCallback callback
   return button;
 }
 
-static Rid add_field(Rid row, const char *label, const char *placeholder, const char *value) {
-  Rwidget_add_child(row, Rlabel_create(label));
+static Rid add_field(Rid row, float label_width, const char *label, const char *placeholder, const char *value) {
+  Rid caption = Rwidget_add_child(row, Rlabel_create(label));
+  Rslot_set_valign(caption, R_VALIGN_CENTER);
+  Rwidget_set_min_size(caption, label_width, 0);
   Rid input = Rwidget_add_child(row, Rwidget_create(R_WIDGET_TEXT_INPUT));
   Rslot_set_fill(input, 1);
   Rtext_input_set_placeholder(input, placeholder);
@@ -231,35 +239,44 @@ bool gui_choose_inputs(Options *options) {
   Rwindow_set_min_size(chooser.window, 560, 420);
   Rid border = Rwidget_create(R_WIDGET_BORDER);
   Rwindow_set_content(chooser.window, border);
-  Rborder_set_padding(border, 12, 12, 12, 12);
+  Rborder_set_padding(border, GUI_SPACE_SECTION, GUI_SPACE_SECTION, GUI_SPACE_SECTION, GUI_SPACE_SECTION);
   Rid root = Rwidget_add_child(border, Rwidget_create(R_WIDGET_VBOX));
-  Rpanel_set_spacing(root, 8);
-
+  Rpanel_set_spacing(root, GUI_SPACE_CONTROL);
 
   Rid local = add_row(root);
   chooser.files = add_button(local, "Add files…", browse, &chooser);
   chooser.folder = add_button(local, "Add directory…", browse, &chooser);
 
+  constexpr float source_label_width = 132;
+  constexpr float add_button_width = 106;
   Rid docker = add_row(root);
-  chooser.container = add_field(docker, "Docker container", "Name or ID", nullptr);
-  add_button(docker, "Add container", add_container, &chooser);
-  chooser.docker_tail = add_field(add_row(root), "History for all Docker containers", "Lines or all", options->docker_tail ? options->docker_tail : "1000");
+  Rslot_set_padding(docker, 0, GUI_SPACE_CONTROL, 0, 0);
+  chooser.container = add_field(docker, source_label_width, "Docker container", "Name or ID", nullptr);
+  Rwidget_set_min_size(add_button(docker, "Add container", add_container, &chooser), add_button_width, 0);
+  chooser.docker_tail =
+      add_field(add_row(root), source_label_width, "History per container", "Lines or all", options->docker_tail ? options->docker_tail : "1000");
 
   Rid kube = add_row(root);
-  chooser.target = add_field(kube, "Kubernetes target", "pod/name or deployment/name", nullptr);
-  add_button(kube, "Add target", add_kube, &chooser);
+  Rslot_set_padding(kube, 0, GUI_SPACE_CONTROL, 0, 0);
+  chooser.target = add_field(kube, source_label_width, "Kubernetes target", "pod/name or deployment/name", nullptr);
+  Rwidget_set_min_size(add_button(kube, "Add target", add_kube, &chooser), add_button_width, 0);
   Rid config = add_row(root);
-  chooser.context = add_field(config, "Context", "Current", nullptr);
-  chooser.namespace_input = add_field(config, "Namespace", "Current", nullptr);
-  chooser.kube_tail = add_field(add_row(root), "History for this target", "Lines or all", "1000");
+  chooser.context = add_field(config, 0, "Context", "Current", nullptr);
+  chooser.namespace_input = add_field(config, 0, "Namespace", "Current", nullptr);
+  chooser.kube_tail = add_field(add_row(root), source_label_width, "History for this target", "Lines or all", "1000");
 
+  Rid selection = Rwidget_add_child(root, Rlabel_create("Selected sources"));
+  Rslot_set_padding(selection, 0, GUI_SPACE_CONTROL, 0, 0);
   chooser.list = Rwidget_add_child(root, Rwidget_create(R_WIDGET_LIST_VIEW));
   Rslot_set_fill(chooser.list, 1);
   chooser.status = Rwidget_add_child(root, Rlabel_create(""));
+  Rlabel_set_wrap(chooser.status, R_TRUE);
+  show_status(&chooser, "");
   Rid actions = add_row(root);
-  add_button(actions, "Remove selected", remove_selected, &chooser);
+  Rbutton_set_style(add_button(actions, "Remove selected", remove_selected, &chooser), R_BUTTON_FLAT);
+  Rslot_set_fill(Rwidget_add_child(actions, Rwidget_create(R_WIDGET_SPACER)), 1);
   add_button(actions, "Cancel", cancel, &chooser);
-  add_button(actions, "Open sources", open_session, &chooser);
+  Rbutton_set_style(add_button(actions, "Open sources", open_session, &chooser), R_BUTTON_PRIMARY);
 
   while (!chooser.accepted && !chooser.cancelled && Rwindow_is_valid(chooser.window) && Rwait_frame(-1)) {}
   if (Rwindow_is_valid(chooser.window)) Rwindow_destroy(chooser.window);

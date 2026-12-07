@@ -8,23 +8,25 @@ set(RAVEN_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(raven GIT_REPOSITORY https://github.com/oscar-soirey/Raven.git GIT_TAG 019ab35d039897ef427dee89092c5602b99f5abf)
 FetchContent_MakeAvailable(raven)
 find_package(Git REQUIRED)
-set(table_patch "${CMAKE_CURRENT_SOURCE_DIR}/raven-table-spans.patch")
-execute_process(
-  COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${table_patch}"
-  WORKING_DIRECTORY "${raven_SOURCE_DIR}"
-  RESULT_VARIABLE table_patch_applied
-  ERROR_QUIET
-)
-if(NOT table_patch_applied EQUAL 0)
+foreach(raven_patch IN ITEMS raven-table-spans.patch raven-json-tokens.patch)
+  set(patch_path "${CMAKE_CURRENT_SOURCE_DIR}/${raven_patch}")
   execute_process(
-    COMMAND "${GIT_EXECUTABLE}" apply "${table_patch}"
+    COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${patch_path}"
     WORKING_DIRECTORY "${raven_SOURCE_DIR}"
-    RESULT_VARIABLE table_patch_result
+    RESULT_VARIABLE patch_applied
+    ERROR_QUIET
   )
-  if(NOT table_patch_result EQUAL 0)
-    message(FATAL_ERROR "Could not apply the virtual-table highlighting patch to Raven")
+  if(NOT patch_applied EQUAL 0)
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" apply "${patch_path}"
+      WORKING_DIRECTORY "${raven_SOURCE_DIR}"
+      RESULT_VARIABLE patch_result
+    )
+    if(NOT patch_result EQUAL 0)
+      message(FATAL_ERROR "Could not apply ${raven_patch} to Raven")
+    endif()
   endif()
-endif()
+endforeach()
 file(GLOB CORE CONFIGURE_DEPENDS ../core/*.c)
 set(CMAKE_C_STANDARD 23)
 set(CMAKE_C_STANDARD_REQUIRED ON)

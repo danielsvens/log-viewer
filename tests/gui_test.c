@@ -39,6 +39,17 @@ static void key(Gui *gui, RKey key, Ruint modifiers) {
   Rwindow_inject_key(gui->window, key, R_FALSE, modifiers);
 }
 
+static Rid open_inspector(Gui *gui) {
+  key(gui, R_KEY_ENTER, 0);
+  double until = seconds() + 3;
+  for (;;) {
+    Rid focus = Rwindow_get_focused_widget(gui->window);
+    if (Rwidget_get_type(focus) == R_WIDGET_TEXT_EDITOR) return focus;
+    frame(gui);
+    assert(seconds() < until);
+  }
+}
+
 static void submit(Gui *gui, const char *expression) {
   Rwidget_focus(gui->table);
   key(gui, R_KEY_SLASH, 0);
@@ -72,6 +83,7 @@ static void close_workspace(Gui *gui, Search *search) {
 }
 
 static void test_interaction(void) {
+  log_style_apply();
   char first[] = "/tmp/gui-log-a-XXXXXX", second[] = "/tmp/gui-log-b-XXXXXX";
   assert(close(mkstemp(first)) == 0 && close(mkstemp(second)) == 0);
   append(first, "{\"level\":\"error\",\"message\":\"needle needle\"}\nINFO heartbeat\n");
@@ -134,16 +146,33 @@ static void test_interaction(void) {
   key(&gui, R_KEY_A, 0);
   submit(&gui, "json | level == \"error\"");
   await_count(&gui, 1);
+  Rid editor = open_inspector(&gui);
+  assert(Rtext_editor_get_token(editor, 0, 0) == R_TOKEN_PUNCTUATION);
+  assert(Rtext_editor_get_token(editor, 1, 2) == R_TOKEN_ATTRIBUTE);
+  const char *level_line = Rtext_editor_get_line(editor, 1);
+  const char *level_value = strstr(level_line, "\"error\"");
+  assert(level_value && Rtext_editor_get_token(editor, 1, (int)(level_value - level_line)) == R_TOKEN_STRING);
+  float key_r, key_g, key_b;
+  Rtheme_get_token_color(R_TOKEN_ATTRIBUTE, &key_r, &key_g, &key_b, nullptr);
+  uint32_t preview_key = ((uint32_t)(key_r * 255 + 0.5f) << 16) | ((uint32_t)(key_g * 255 + 0.5f) << 8) | (uint32_t)(key_b * 255 + 0.5f);
+  assert(preview_key == key_color);
+  key(&gui, R_KEY_SLASH, 0);
+  Rwindow_inject_text(gui.window, "needle");
   key(&gui, R_KEY_ENTER, 0);
-  double until = seconds() + 3;
-  while (Rwidget_get_type(Rwindow_get_focused_widget(gui.window)) != R_WIDGET_TEXT_EDITOR) {
-    frame(&gui);
-    assert(seconds() < until);
-  }
+  assert(Rtext_editor_get_selection(editor, nullptr, nullptr, nullptr, nullptr));
   key(&gui, R_KEY_Y, 0);
   assert(!strcmp(Rclipboard_get_text(), "{\"level\":\"error\",\"message\":\"needle needle\"}"));
   key(&gui, R_KEY_ESCAPE, 0);
   assert(Rwindow_get_focused_widget(gui.window) == gui.table);
+
+  submit(&gui, "retry");
+  await_count(&gui, 1);
+  assert(open_inspector(&gui) == editor);
+  assert(Rtext_editor_get_token(editor, 0, 0) == R_TOKEN_TEXT);
+  float red, blue;
+  Rwidget_get_color(editor, R_COLOR_TEXT, &red, nullptr, &blue, nullptr);
+  assert(red > blue);
+  key(&gui, R_KEY_ESCAPE, 0);
 
   key(&gui, R_KEY_C, 0);
   await_count(&gui, 4);
@@ -156,7 +185,7 @@ static void test_interaction(void) {
   key(&gui, R_KEY_SPACE, 0);
   assert(gui.paused);
   append(first, "INFO paused\n");
-  until = seconds() + 3;
+  double until = seconds() + 3;
   while (search_status(search).count != 6) {
     frame(&gui);
     assert(seconds() < until);

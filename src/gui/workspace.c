@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "spacing.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -172,10 +173,19 @@ void workspace_help(Rid widget, void *context) {
 #embed "../../resources/help.txt" suffix(, 0) if_empty(0)
   };
   Rid panel = Rwidget_create(R_WIDGET_VBOX);
+  Rpanel_set_spacing(panel, GUI_SPACE_SECTION);
+  Rid heading = Rwidget_add_child(panel, Rlabel_create("Keyboard shortcuts"));
+  Rlabel_set_text_size(heading, 18);
+
   Rid editor = Rwidget_add_child(panel, Rtext_editor_create((const char *)text));
-  Rwidget_set_size(editor, 620, 400);
+  int width, height;
+  Rwindow_get_size(gui->window, &width, &height);
+  Rwidget_set_size(editor, width > 700 ? 620 : width - 80, height > 560 ? 400 : height - 160);
+  Rslot_set_fill(editor, 1);
+  Rtext_editor_set_font(editor, Rfont_get_monospace(), 0);
   Rtext_editor_set_read_only(editor, R_TRUE);
-  button(panel, "Close help", dismiss_dialog, gui);
+  Rtext_editor_set_word_wrap(editor, R_TRUE);
+  Rslot_set_halign(button(panel, "Close", dismiss_dialog, gui), R_HALIGN_RIGHT);
   Rdialog_open(gui->window, panel, nullptr, nullptr);
   Rwidget_focus(editor);
 }
@@ -201,10 +211,18 @@ static int confirm_quit(Rid window, void *context) {
   gui->confirming = true;
 
   Rid panel = Rwidget_create(R_WIDGET_VBOX);
-  Rwidget_add_child(panel, Rlabel_create("Close this log session?"));
+  Rwidget_set_min_size(panel, 320, 0);
+  Rpanel_set_spacing(panel, GUI_SPACE_DIALOG);
+  Rid heading = Rwidget_add_child(panel, Rlabel_create("Close this log session?"));
+  Rlabel_set_text_size(heading, 18);
+
   Rid actions = Rwidget_add_child(panel, Rwidget_create(R_WIDGET_HBOX));
+  Rslot_set_halign(actions, R_HALIGN_RIGHT);
+  Rpanel_set_spacing(actions, GUI_SPACE_EDGE);
   Rid cancel = button(actions, "Keep viewing", dismiss_dialog, gui);
-  button(actions, "Quit", decide_quit, gui);
+  Rid quit = button(actions, "Quit", decide_quit, gui);
+  Rwidget_set_min_size(quit, 76, 0);
+  log_style_severity_text(quit, LOG_LEVEL_ERROR);
 
   Rdialog_open(window, panel, quit_decided, gui);
   Rwidget_focus(cancel);
@@ -233,35 +251,50 @@ bool workspace_build(Gui *gui, const GuiTab *initial) {
   Rsplitter_set_orientation(workspace, R_HORIZONTAL);
   Rsplitter_set_min_pane_size(workspace, 160);
   Rslot_set_fill(workspace, 1);
+  Rslot_set_padding(workspace, GUI_SPACE_EDGE, GUI_SPACE_EDGE, GUI_SPACE_EDGE, 0);
   gui->explorer = explorer_create(workspace, workspace_source_action, gui);
   Rid editor = Rwidget_add_child(workspace, Rwidget_create(R_WIDGET_VBOX));
   Rslot_set_fill(editor, 0.78f);
-  gui->tabs = tabs_create(editor, initial, tab_changed, gui);
+
+  Rid top = Rwidget_add_child(editor, Rwidget_create(R_WIDGET_HBOX));
+  Rpanel_set_spacing(top, GUI_SPACE_CONTROL);
+  Rslot_set_valign(button(top, "Sources", toggle_explorer, gui), R_VALIGN_CENTER);
+  Rid tab_container = Rwidget_add_child(top, Rwidget_create(R_WIDGET_VBOX));
+  Rslot_set_fill(tab_container, 1);
+  gui->tabs = tabs_create(tab_container, initial, tab_changed, gui);
+  Rid help_button = button(top, "Help", workspace_help, gui);
+  Rslot_set_valign(help_button, R_VALIGN_CENTER);
+  Rbutton_set_style(help_button, R_BUTTON_FLAT);
 
   Rid toolbar = Rwidget_add_child(editor, Rwidget_create(R_WIDGET_HBOX));
-  Rslot_set_padding(toolbar, 8, 6, 8, 4);
-  Rpanel_set_spacing(toolbar, 6);
-  button(toolbar, "Sources", toggle_explorer, gui);
-  gui->input = Rwidget_add_child(toolbar, Rwidget_create(R_WIDGET_TEXT_INPUT));
+  Rslot_set_padding(toolbar, 0, GUI_SPACE_CONTROL, 0, 0);
+  Rpanel_set_spacing(toolbar, GUI_SPACE_EDGE);
+
+  Rid filter_group = Rwidget_add_child(toolbar, Rwidget_create(R_WIDGET_HBOX));
+  Rslot_set_fill(filter_group, 1);
+  Rpanel_set_spacing(filter_group, GUI_SPACE_CONTROL);
+  gui->input = Rwidget_add_child(filter_group, Rwidget_create(R_WIDGET_TEXT_INPUT));
   Rslot_set_fill(gui->input, 1);
   Rtext_input_set_placeholder(gui->input, "Filter logs · Enter to apply");
   Rtext_input_set_committed_callback(gui->input, filter, gui);
-  button(toolbar, "Clear", workspace_clear_filter, gui);
-  gui->follow = button(toolbar, "Follow", workspace_follow_clicked, gui);
-  gui->pause = button(toolbar, "Pause", pause_clicked, gui);
-  button(toolbar, "Inspect", inspect_selected, gui);
-  Rbutton_set_style(button(toolbar, "Help", workspace_help, gui), R_BUTTON_FLAT);
+  Rbutton_set_style(button(filter_group, "Clear", workspace_clear_filter, gui), R_BUTTON_FLAT);
+
+  Rid view_actions = Rwidget_add_child(toolbar, Rwidget_create(R_WIDGET_HBOX));
+  Rpanel_set_spacing(view_actions, GUI_SPACE_CONTROL);
+  gui->follow = button(view_actions, "Follow", workspace_follow_clicked, gui);
+  gui->pause = button(view_actions, "Pause", pause_clicked, gui);
+  button(view_actions, "Inspect", inspect_selected, gui);
 
   Rid levels = Rwidget_add_child(editor, Rwidget_create(R_WIDGET_HBOX));
-  Rslot_set_padding(levels, 8, 2, 8, 6);
-  Rpanel_set_spacing(levels, 8);
+  Rslot_set_padding(levels, 0, GUI_SPACE_CONTROL, 0, GUI_SPACE_EDGE);
+  Rpanel_set_spacing(levels, GUI_SPACE_CONTROL);
   static const char *const labels[] = { "Error", "Warn", "Info", "Debug", "Unclassified" };
   for (int i = 0; i < LOG_LEVEL_COUNT; i++) {
     gui->levels[i] = Rwidget_add_child(levels, Rcheckbox_create(labels[i]));
     Rcheckbox_set_changed_callback(gui->levels[i], levels_changed, gui);
-    log_style_level_control(gui->levels[i], (LogLevel)i);
+    log_style_severity_text(gui->levels[i], (LogLevel)i);
   }
-  button(levels, "All levels", workspace_all_levels, gui);
+  Rbutton_set_style(button(levels, "All levels", workspace_all_levels, gui), R_BUTTON_FLAT);
 
   gui->table = Rwidget_add_child(editor, Rwidget_create(R_WIDGET_TABLE));
   Rslot_set_fill(gui->table, 1);
@@ -279,7 +312,7 @@ bool workspace_build(Gui *gui, const GuiTab *initial) {
 
   gui->inspector = inspector_create(editor, gui->table);
   gui->status_label = Rwidget_add_child(root, Rlabel_create("Opening logs…"));
-  Rslot_set_padding(gui->status_label, 12, 6, 12, 6);
+  Rslot_set_padding(gui->status_label, GUI_SPACE_EDGE, GUI_SPACE_CONTROL, GUI_SPACE_EDGE, GUI_SPACE_CONTROL);
   if (!gui->tabs || !gui->inspector || !gui->explorer) return false;
 
   workspace_sync_controls(gui);
