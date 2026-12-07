@@ -1,0 +1,38 @@
+--- a/src/widgets/syntax.c
++++ b/src/widgets/syntax.c
+@@ -173,6 +173,7 @@
+ 	const char* text = lexer->text;
+ 	const char* quotes = desc->string_quotes ? desc->string_quotes : "";
+ 	int has_block = desc->block_comment_start && desc->block_comment_start[0] && desc->block_comment_end && desc->block_comment_end[0];
++	int json = strcmp(desc->name, "JSON") == 0;
+ 	int nested = (desc->flags & R_LANGUAGE_NESTED_COMMENTS) != 0;
+ 	/* "--[[" opens a block where "--" would start a line comment: the longer mark is looked for first */
+ 	int line_first = desc->line_comment && (!has_block || strlen(desc->line_comment) > strlen(desc->block_comment_start));
+@@ -319,11 +320,17 @@
+ 				continue;
+ 			}
+ 			end = rvn_lex_string_end(lexer, i, to, c);
+-			rvn_lex_emit(lexer, i, end, RVN_TOKEN_STRING);
++			rvn_token_t token = RVN_TOKEN_STRING;
++			if (json) {
++				int after = end;
++				while (after < to && rvn_lex_is_space(text[after])) after++;
++				if (after < to && text[after] == ':') token = RVN_TOKEN_ATTRIBUTE;
++			}
++			rvn_lex_emit(lexer, i, end, token);
+ 			i = end;
+ 			continue;
+ 		}
+-		if (rvn_lex_is_digit(c) || (c == '.' && i + 1 < to && rvn_lex_is_digit(text[i + 1]))) {
++		if (rvn_lex_is_digit(c) || ((c == '.' || (json && c == '-')) && i + 1 < to && rvn_lex_is_digit(text[i + 1]))) {
+ 			end = i + 1;
+ 			while (end < to && (rvn_lex_is_word(text[end]) || text[end] == '.' ||
+ 				((text[end] == '+' || text[end] == '-') && (text[end - 1] == 'e' || text[end - 1] == 'E') &&
+@@ -352,6 +359,7 @@
+ 			i = end;
+ 			continue;
+ 		}
++		if (json && c != '\0' && strchr("{}[]:,", c)) rvn_lex_emit(lexer, i, i + 1, RVN_TOKEN_PUNCTUATION);
+ 		i++;
+ 	}
+ 	return state;

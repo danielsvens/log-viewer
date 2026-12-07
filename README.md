@@ -10,6 +10,31 @@ scrollable detail view.
 - Filter by log level, plain text, regular expressions, or chained JSON conditions.
 - Browse the complete log history without a fixed record limit.
 
+## Native GUI
+
+The GUI uses Raven and Vulkan. Build it with CMake and a C23 compiler. The first
+build fetches Raven.
+
+```sh
+make gui
+build/gui/log-viewer-gui logs/ --filter '~error|warn'
+```
+
+Launch without arguments to choose files, directories, Docker containers, or
+Kubernetes targets. The GUI accepts the terminal viewer's input options,
+including piped standard input.
+
+Each tab keeps its query, log levels, source, selection, and follow setting.
+Double-click a row or press Enter to inspect the full record. Press F1 for help.
+
+Run `make gui-test` to build and run the GUI tests without a display. Then run
+the benchmark on a generated log file.
+
+```sh
+python3 benchmarks/generate.py /tmp/gui-bench.log --lines 2000000
+build/gui/gui-test --benchmark /tmp/gui-bench.log 2000000
+```
+
 ## Build manually
 
 Requires:
@@ -312,7 +337,7 @@ The source folders define module boundaries within the existing C executable:
 - `src/app/` and `src/main.c`: command-line parsing, source/search setup, signal
   handling, headless dump output, and frontend dispatch. Application headers live
   in `include/log_viewer/app/`.
-- `src/gui/`: reserved for a future GUI frontend that consumes core directly.
+- `src/gui/`: Raven window, source explorer, filter tabs, keyboard controls, record inspector, and bounded virtual table cache.
 
 Dependencies flow from the application to a frontend and core, and from each
 frontend to core. Core must not include frontend or application headers. Frontends
@@ -320,5 +345,5 @@ must not depend on each other. The application owns the search session and signa
 handlers; the TUI borrows that session and observes the application's cancellation
 flag while owning its own terminal lifecycle.
 
-The Makefile lists each module's sources separately so future GUI sources are not
-implicitly compiled or linked into the terminal executable.
+Use `make gui` to build the Raven executable. The default target builds the
+terminal executable.

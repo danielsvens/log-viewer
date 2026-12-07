@@ -7,9 +7,36 @@ set(RAVEN_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(RAVEN_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(raven GIT_REPOSITORY https://github.com/oscar-soirey/Raven.git GIT_TAG 019ab35d039897ef427dee89092c5602b99f5abf)
 FetchContent_MakeAvailable(raven)
+find_package(Git REQUIRED)
+foreach(raven_patch IN ITEMS raven-table-spans.patch raven-json-tokens.patch)
+  set(patch_path "${CMAKE_CURRENT_SOURCE_DIR}/${raven_patch}")
+  execute_process(
+    COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${patch_path}"
+    WORKING_DIRECTORY "${raven_SOURCE_DIR}"
+    RESULT_VARIABLE patch_applied
+    ERROR_QUIET
+  )
+  if(NOT patch_applied EQUAL 0)
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" apply "${patch_path}"
+      WORKING_DIRECTORY "${raven_SOURCE_DIR}"
+      RESULT_VARIABLE patch_result
+    )
+    if(NOT patch_result EQUAL 0)
+      message(FATAL_ERROR "Could not apply ${raven_patch} to Raven")
+    endif()
+  endif()
+endforeach()
 file(GLOB CORE CONFIGURE_DEPENDS ../core/*.c)
-add_executable(log-viewer-gui gui.c ../app/options.c ${CORE})
-set_target_properties(log-viewer-gui PROPERTIES C_STANDARD 23 C_STANDARD_REQUIRED ON)
-target_include_directories(log-viewer-gui PRIVATE ../../include)
-target_compile_definitions(log-viewer-gui PRIVATE _GNU_SOURCE _DEFAULT_SOURCE _FILE_OFFSET_BITS=64 _XOPEN_SOURCE=700)
-target_link_libraries(log-viewer-gui PRIVATE raven::raven pthread)
+set(CMAKE_C_STANDARD 23)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+add_library(gui_workspace STATIC log_style.c keyboard.c workspace.c viewport.c explorer.c tabs.c inspector.c ../app/session.c ../app/options.c ${CORE})
+target_include_directories(gui_workspace PUBLIC . ../../include)
+target_compile_definitions(gui_workspace PUBLIC _GNU_SOURCE _DEFAULT_SOURCE _FILE_OFFSET_BITS=64 _XOPEN_SOURCE=700)
+target_link_libraries(gui_workspace PUBLIC raven::raven pthread)
+
+add_executable(log-viewer-gui gui.c open_session.c)
+target_link_libraries(log-viewer-gui PRIVATE gui_workspace)
+
+add_executable(gui-test EXCLUDE_FROM_ALL ../../tests/gui_test.c)
+target_link_libraries(gui-test PRIVATE gui_workspace)

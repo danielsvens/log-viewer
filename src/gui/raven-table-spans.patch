@@ -1,0 +1,86 @@
+--- a/include/raven/raven_controls.h
++++ b/include/raven/raven_controls.h
+@@ -625,6 +625,12 @@
+ 	 */
+ 	typedef const char* (*RTableCellTextCallback)(Rid table, int row, int column, void* user_data);
+ 	RAVEN_API void Rtable_set_virtual_rows(Rid table, int count, RTableCellTextCallback callback, void* user_data);
++
++	/** @brief Returns the byte length of the next colored run, or 0 to draw the rest in the default color.
++	 * Used only for visible, left-aligned cells. Set rgb to 0xRRGGBB to override the default text color.
++	 */
++	typedef int (*RTableCellSpanCallback)(Rid table, int row, int column, const char* text, int length, uint32_t* rgb, void* user_data);
++	RAVEN_API void Rtable_set_cell_span_callback(Rid table, RTableCellSpanCallback callback, void* user_data);
+ 
+ 	/** @brief Selects a row. -1 selects nothing. */
+ 	RAVEN_API void Rtable_set_selected(Rid table, int row);
+--- a/src/widgets/table.c
++++ b/src/widgets/table.c
+@@ -52,6 +52,8 @@
+ 	int virtual_count;
+ 	RTableCellTextCallback cell_callback;
+ 	void* cell_user;
++	RTableCellSpanCallback span_callback;
++	void* span_user;
+ 
+ 	int selected;
+ 	int hot;
+@@ -356,6 +358,35 @@
+  *  Painting
+  * ------------------------------------------------------------------------- */
+ 
++static void rvn_table_paint_cell(rvn_widget_t* widget, RPainter* painter, int row, int column, rvn_rect_t rect,
++	float right, float size, rvn_color_t fallback) {
++	rvn_table_t* table = (rvn_table_t*)widget;
++	const char* text = rvn_table_cell(table, row, column);
++	float align = table->columns[column].align;
++	Rid font_id = Rwidget_get_font(widget->id);
++	rvn_font_t* font = rvn_font_resolve(font_id);
++
++	if (!table->span_callback || align != 0.0f || painter->rtl || !font || !painter->enabled) {
++		rvn_paint_text_in(painter, font_id, size, rect, align, text, -1, fallback);
++		return;
++	}
++
++	rvn_font_metrics_t metrics;
++	rvn_font_metrics(font, size, &metrics);
++	float x = rect.x, y = rect.y + (rect.h - metrics.line_height) * 0.5f;
++	int length = (int)strlen(text);
++	for (int offset = 0; offset < length && x < right;) {
++		uint32_t rgb = UINT32_MAX;
++		int remaining = length - offset;
++		int run = table->span_callback(widget->id, row, column, text + offset, remaining, &rgb, table->span_user);
++		if (run <= 0 || run > remaining) run = remaining;
++		rvn_color_t color = rgb <= 0xFFFFFFu ? rvn_hex(rgb, rvn_color_a(fallback)) : fallback;
++		rvn_paint_text(painter, font_id, size, x, y, text + offset, run, color);
++		offset += run;
++		if (offset < length) x += rvn_text_width(font, size, text + offset - run, run);
++	}
++}
++
+ static void rvn_table_paint(rvn_widget_t* widget, RPainter* painter) {
+ 	rvn_table_t* table = (rvn_table_t*)widget;
+ 	rvn_table_geometry_t geometry;
+@@ -461,7 +492,7 @@
+ 			rvn_rect_t cell = rvn_rect(x + padding, y, rvn_maxf(0.0f, column->shown - padding * 2.0f), row);
+ 			if (x + column->shown >= geometry.body.x && x <= geometry.body.x + geometry.body.w) {
+ 				rvn_paint_push_clip(painter, cell);
+-				rvn_paint_text_in(painter, R_INVALID_ID, font, cell, column->align, rvn_table_cell(table, i, (int)c), -1, color);
++				rvn_table_paint_cell(widget, painter, i, (int)c, cell, rvn_minf(cell.x + cell.w, geometry.body.x + geometry.body.w), font, color);
+ 				rvn_paint_pop_clip(painter);
+ 			}
+ 			x += column->shown;
+@@ -997,6 +1028,14 @@
+ 	rvn_widget_invalidate_layout(widget);
+ }
+ 
++void Rtable_set_cell_span_callback(Rid id, RTableCellSpanCallback callback, void* user_data) {
++	RVN_WIDGET_VOID(widget, id, R_WIDGET_TABLE);
++	rvn_table_t* table = (rvn_table_t*)widget;
++	table->span_callback = callback;
++	table->span_user = user_data;
++	rvn_widget_invalidate_paint(widget);
++}
++
+ void Rtable_set_selected(Rid id, int row) {
+ 	RVN_WIDGET_VOID(widget, id, R_WIDGET_TABLE);
+ 	rvn_table_select(widget, row, R_FALSE);

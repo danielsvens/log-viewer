@@ -257,10 +257,10 @@ bool json_read_field(const char *text, const char *path, JsonField *field) {
   return field->text != nullptr;
 }
 
-char *json_format_message(const char *text) {
+char *json_pretty_print(const char *text) {
   struct json_value_s *root = parse_document(text);
 
-  if (!root) return errno == ENOMEM ? nullptr : text_copy(text);
+  if (!root) return nullptr;
 
   char *formatted = json_write_pretty(root, "  ", "\n", nullptr);
 
@@ -269,4 +269,11 @@ char *json_format_message(const char *text) {
   if (!formatted) errno = ENOMEM;
 
   return formatted;
+}
+
+char *json_format_message(const char *text) {
+  char *formatted = json_pretty_print(text);
+  if (formatted || errno == ENOMEM) return formatted;
+
+  return text_copy(text);
 }
