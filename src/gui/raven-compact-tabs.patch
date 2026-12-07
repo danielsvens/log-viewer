@@ -1,0 +1,88 @@
+diff --git a/include/raven/raven_layout.h b/include/raven/raven_layout.h
+index 04980837..c1e7f157 100644
+--- a/include/raven/raven_layout.h
++++ b/include/raven/raven_layout.h
+@@ -202,6 +202,10 @@ extern "C" {
+ 	 */
+ 	RAVEN_API void Rtab_view_set_documents(Rid tab_view, int documents);
+ 	RAVEN_API int Rtab_view_get_tab_count(Rid tab_view);
++	/** @brief Uncompressed width of the document tab strip. */
++	RAVEN_API float Rtab_view_get_strip_width(Rid tab_view);
++	/** @brief Logical start and width of the tab in the current layout. */
++	RAVEN_API void Rtab_view_get_tab_bounds(Rid tab_view, int index, float* x, float* width);
+ 	/** @brief The page of a tab, R_INVALID_ID if none. */
+ 	RAVEN_API Rid Rtab_view_get_tab(Rid tab_view, int index);
+ 	/** @brief Index of the tab of a page, -1 if none. */
+diff --git a/src/widgets/tab_view.c b/src/widgets/tab_view.c
+index f99fda0c..ae4fa2a5 100644
+--- a/src/widgets/tab_view.c
++++ b/src/widgets/tab_view.c
+@@ -70,7 +70,7 @@ static float rvn_tab_natural_width(const rvn_widget_t* widget, const rvn_widget_
+ /* Documents : the tabs shrink when they do not fit. */
+ static float rvn_tab_width(const rvn_widget_t* widget, const rvn_widget_t* child) {
+ 	float w = rvn_tab_natural_width(widget, child);
+-	if (rvn_tab_documents(widget) && widget->rect.w > 0.0f) {
++	if (rvn_tab_documents(widget) && widget->rect.w > 0.0f && !Rwidget_has_class(widget->id, "CompactTabs")) {
+ 		float total = 0.0f;
+ 		uint32_t i;
+ 		for (i = 0; i < widget->child_count; i++) total += rvn_tab_natural_width(widget, widget->children[i]);
+@@ -517,6 +517,7 @@ static void rvn_tab_view_paint(rvn_widget_t* widget, RPainter* painter) {
+ 	}
+ 	if (tabs->documents) {
+ 		/* the major tabs of the application : left aligned, icon, title, close button */
++		int compact = Rwidget_has_class(widget->id, "CompactTabs");
+ 		float x = 4.0f, radius = rvn_minf(6.0f, rvn_widget_metric(widget, R_METRIC_CORNER_RADIUS) + 2.0f);
+ 		float padding = rvn_widget_metric(widget, R_METRIC_PADDING_X);
+ 		rvn_paint_rect(painter, rvn_rect(0.0f, 0.0f, widget->rect.w, bar), rvn_widget_color(widget, R_COLOR_HEADER));
+@@ -527,15 +528,15 @@ static void rvn_tab_view_paint(rvn_widget_t* widget, RPainter* painter) {
+ 			int is_active = (int)i == tabs->active;
+ 			int is_hot = (int)i == tabs->hot && (widget->flags & RVN_WF_HOVERED);
+ 			int closable = rvn_tab_closable(widget, page);
+-			rvn_rect_t tab = rvn_rect(x, 4.0f, width - 2.0f, bar - 4.0f);
++			rvn_rect_t tab = rvn_rect(x, 4.0f, width - (compact ? 5.0f : 2.0f), bar - (compact ? 8.0f : 4.0f));
+ 			rvn_color_t color = is_active ? text : rvn_color_fade(text, is_hot ? 0.85f : 0.6f);
+ 			float radii[4];
+ 			float tx = tab.x + padding;
+ 			radii[0] = radii[1] = radius;
+-			radii[2] = radii[3] = 0.0f;
++			radii[2] = radii[3] = compact ? radius : 0.0f;
+ 			if (is_active) {
+-				rvn_paint_box4(painter, rvn_rect(tab.x, tab.y, tab.w, tab.h + 1.0f), radii, rvn_widget_color(widget, R_COLOR_TAB_ACTIVE), 0.0f, 0);
+-				rvn_paint_box4(painter, rvn_rect(tab.x, tab.y, tab.w, 2.0f), radii, rvn_widget_color(widget, R_COLOR_ACCENT), 0.0f, 0);
++				rvn_paint_box4(painter, rvn_rect(tab.x, tab.y, tab.w, tab.h + (compact ? 0.0f : 1.0f)), radii, rvn_widget_color(widget, R_COLOR_TAB_ACTIVE), 0.0f, 0);
++				if (!compact) rvn_paint_box4(painter, rvn_rect(tab.x, tab.y, tab.w, 2.0f), radii, rvn_widget_color(widget, R_COLOR_ACCENT), 0.0f, 0);
+ 			} else if (is_hot) {
+ 				rvn_paint_box4(painter, tab, radii, rvn_widget_color(widget, R_COLOR_HEADER_HOVERED), 0.0f, 0);
+ 			} else if (i + 1 < widget->child_count && (int)i + 1 != tabs->active) {
+@@ -551,7 +552,7 @@ static void rvn_tab_view_paint(rvn_widget_t* widget, RPainter* painter) {
+ 			rvn_paint_text_in(painter, R_INVALID_ID, rvn_widget_font_size(widget, 0.0f), rvn_rect(tx, tab.y, tab.x + tab.w - tx, tab.h), 0.0f,
+ 				rvn_tab_title(page), -1, color);
+ 			rvn_paint_pop_clip(painter);
+-			if (closable && (is_active || is_hot)) {
++			if (closable && (compact || is_active || is_hot)) {
+ 				rvn_rect_t close = rvn_tab_close_rect(widget, x, width);
+ 				int over = is_hot && tabs->hot_close;
+ 				if (over || tabs->press_close == (int)i)
+@@ -693,6 +694,22 @@ int Rtab_view_get_tab_count(Rid id) {
+ 	return (int)widget->child_count;
+ }
+ 
++float Rtab_view_get_strip_width(Rid id) {
++	RVN_WIDGET(widget, id, R_WIDGET_TAB_VIEW, 0.0f);
++	float width = rvn_tab_documents(widget) ? 8.0f : 0.0f;
++	for (uint32_t i = 0; i < widget->child_count; i++) width += rvn_tab_natural_width(widget, widget->children[i]);
++	return width;
++}
++
++void Rtab_view_get_tab_bounds(Rid id, int index, float* x, float* width) {
++	RVN_WIDGET_VOID(widget, id, R_WIDGET_TAB_VIEW);
++	if (index < 0 || index >= (int)widget->child_count) return;
++	float start = rvn_tab_documents(widget) ? 4.0f : 0.0f;
++	for (int i = 0; i < index; i++) start += rvn_tab_width(widget, widget->children[i]);
++	if (x) *x = start;
++	if (width) *width = rvn_tab_width(widget, widget->children[index]);
++}
++
+ Rid Rtab_view_get_tab(Rid id, int index) {
+ 	RVN_WIDGET(widget, id, R_WIDGET_TAB_VIEW, R_INVALID_ID);
+ 	if (index < 0 || index >= (int)widget->child_count) return R_INVALID_ID;

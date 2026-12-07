@@ -50,6 +50,33 @@ static Rid open_inspector(Gui *gui) {
   }
 }
 
+static void check_tab_overflow(Gui *gui) {
+  Rid view = Rwidget_find(gui->window, "filter-tabs");
+  assert(view != R_INVALID_ID);
+  Rid scroll = Rwidget_get_parent(view);
+  int old_count = Rtab_view_get_tab_count(view);
+
+  for (int i = 0; i < 12; i++) {
+    Rwidget_focus(gui->table);
+    key(gui, R_KEY_T, 0);
+  }
+  int last = old_count + 11;
+  assert(Rtab_view_get_active(view) == last);
+
+  float offset, x, width, viewport;
+  Rscroll_box_get_offset(scroll, &offset, nullptr);
+  Rwidget_get_rect(scroll, nullptr, nullptr, &viewport, nullptr);
+  Rtab_view_get_tab_bounds(view, last, &x, &width);
+  assert(offset > 0 && x >= offset && x + width <= offset + viewport + 1);
+
+  Rwidget_focus(gui->table);
+  key(gui, R_KEY_RIGHT, R_MOD_SHIFT);
+  Rscroll_box_get_offset(scroll, &offset, nullptr);
+  assert(Rtab_view_get_active(view) == 0 && offset <= 4);
+  key(gui, R_KEY_LEFT, R_MOD_SHIFT);
+  assert(Rtab_view_get_active(view) == last);
+}
+
 static void submit(Gui *gui, const char *expression) {
   Rwidget_focus(gui->table);
   key(gui, R_KEY_SLASH, 0);
@@ -194,6 +221,8 @@ static void test_interaction(void) {
   key(&gui, R_KEY_SPACE, 0);
   await_count(&gui, 6);
   assert(!gui.paused && Rtable_get_selected(gui.table) == 5);
+
+  check_tab_overflow(&gui);
 
   Rwidget_focus(gui.table);
   key(&gui, R_KEY_F1, 0);

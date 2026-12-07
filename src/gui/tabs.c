@@ -5,11 +5,29 @@
 #include <stdlib.h>
 
 struct GuiTabs {
-  Rid row, view;
+  Rid row, scroll, view;
   size_t next_id;
   void (*changed)(void *);
   void *context;
 };
+
+static void size_strip(GuiTabs *tabs) {
+  float width = Rtab_view_get_strip_width(tabs->view);
+  float height = Rwidget_get_metric(tabs->view, R_METRIC_CONTROL_HEIGHT) + 10;
+
+  Rwidget_set_size(tabs->view, width, height);
+  Rslot_set_max_size(tabs->scroll, width);
+}
+
+static void reveal_tab(GuiTabs *tabs, int index) {
+  float viewport, offset, start = 0, width = 0;
+  Rwidget_get_rect(tabs->scroll, nullptr, nullptr, &viewport, nullptr);
+  Rscroll_box_get_offset(tabs->scroll, &offset, nullptr);
+  Rtab_view_get_tab_bounds(tabs->view, index, &start, &width);
+
+  if (start < offset) Rscroll_box_set_offset(tabs->scroll, start, 0);
+  else if (start + width > offset + viewport) Rscroll_box_set_offset(tabs->scroll, start + width - viewport, 0);
+}
 
 static void free_state(Rid page, void *state) {
   (void)page;
@@ -43,6 +61,7 @@ static Rid append_tab(GuiTabs *tabs, const GuiTab *initial) {
 
   tabs->next_id++;
   Rtab_view_set_tab_closable(tabs->view, Rtab_view_get_tab(tabs->view, 0), index > 0);
+  size_strip(tabs);
 
   return page;
 }
@@ -56,9 +75,9 @@ GuiTab *tabs_active(GuiTabs *tabs) {
 
 static void activated(Rid view, int index, void *context) {
   (void)view;
-  (void)index;
   GuiTabs *tabs = context;
 
+  reveal_tab(tabs, index);
   if (tabs->changed) tabs->changed(tabs->context);
 }
 
@@ -82,7 +101,11 @@ static int close_page(Rid view, int index, Rid page, void *context) {
   Rwidget_destroy(page);
 
   if (count == 2) Rtab_view_set_tab_closable(view, Rtab_view_get_tab(view, 0), R_FALSE);
-  if (was_active && tabs->changed) tabs->changed(tabs->context);
+  size_strip(tabs);
+  if (was_active) {
+    reveal_tab(tabs, Rtab_view_get_active(view));
+    if (tabs->changed) tabs->changed(tabs->context);
+  }
 
   /* Raven has already selected the next page (or the previous one at the end). */
   return R_FALSE;
@@ -126,19 +149,35 @@ GuiTabs *tabs_create(Rid parent, const GuiTab *initial, void (*changed)(void *),
     return nullptr;
   }
 
-  tabs->view = Rwidget_add_child(tabs->row, Rwidget_create(R_WIDGET_TAB_VIEW));
-  Rid add = Rwidget_add_child(tabs->row, Rbutton_create("New tab"));
+  tabs->scroll = Rwidget_add_child(tabs->row, Rwidget_create(R_WIDGET_SCROLL_BOX));
+  tabs->view = Rwidget_add_child(tabs->scroll, Rwidget_create(R_WIDGET_TAB_VIEW));
+  Rid add = Rwidget_add_child(tabs->row, Rbutton_create("+"));
 
-  if (tabs->view == R_INVALID_ID || add == R_INVALID_ID) {
+  if (tabs->scroll == R_INVALID_ID || tabs->view == R_INVALID_ID || add == R_INVALID_ID) {
     tabs_destroy(tabs);
     return nullptr;
   }
 
   Rtab_view_set_documents(tabs->view, R_TRUE);
-  Rpanel_set_spacing(tabs->row, GUI_SPACE_CONTROL);
+  Rwidget_set_name(tabs->view, "filter-tabs");
+  Rwidget_add_class(tabs->view, "CompactTabs");
+  Rwidget_set_color(tabs->view, R_COLOR_HEADER, 0, 0, 0, 0);
+  Rwidget_set_color(tabs->view, R_COLOR_SEPARATOR, 0, 0, 0, 0);
+  Rwidget_set_color(tabs->view, R_COLOR_TAB_ACTIVE, 0.13f, 0.24f, 0.28f, 1);
+  Rwidget_set_color(tabs->view, R_COLOR_HEADER_HOVERED, 0.13f, 0.18f, 0.23f, 1);
+
+  Rscroll_box_set_orientation(tabs->scroll, R_HORIZONTAL);
+  Rwidget_set_metric(tabs->scroll, R_METRIC_SCROLLBAR_SIZE, 5);
+  Rslot_set_fill(tabs->scroll, 1);
+  float strip_height = Rwidget_get_metric(tabs->view, R_METRIC_CONTROL_HEIGHT) + 10;
+  Rwidget_set_size(tabs->scroll, -1, strip_height + Rwidget_get_metric(tabs->scroll, R_METRIC_SCROLLBAR_SIZE));
+
+  Rpanel_set_spacing(tabs->row, GUI_SPACE_SMALL);
   Rslot_set_valign(add, R_VALIGN_CENTER);
-  Rwidget_set_size(tabs->view, -1, Rwidget_get_metric(tabs->view, R_METRIC_CONTROL_HEIGHT) + 10);
-  Rslot_set_fill(tabs->view, 1);
+  Rwidget_set_min_size(add, 30, 0);
+  Rbutton_set_style(add, R_BUTTON_FLAT);
+  Rwidget_set_accessible_name(add, "New tab");
+  Rwidget_set_tooltip(add, "New tab (T)");
   Rbutton_set_clicked_callback(add, new_clicked, tabs);
 
   GuiTab defaults = { .levels = LOG_LEVELS_ALL, .scope = SEARCH_ALL_SOURCES, .follow = true, .selected = -1 };

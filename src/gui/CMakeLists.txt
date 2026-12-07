@@ -8,7 +8,7 @@ set(RAVEN_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(raven GIT_REPOSITORY https://github.com/oscar-soirey/Raven.git GIT_TAG 019ab35d039897ef427dee89092c5602b99f5abf)
 FetchContent_MakeAvailable(raven)
 find_package(Git REQUIRED)
-foreach(raven_patch IN ITEMS raven-table-spans.patch raven-json-tokens.patch)
+foreach(raven_patch IN ITEMS raven-table-spans.patch raven-json-tokens.patch raven-compact-tabs.patch)
   set(patch_path "${CMAKE_CURRENT_SOURCE_DIR}/${raven_patch}")
   execute_process(
     COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${patch_path}"
