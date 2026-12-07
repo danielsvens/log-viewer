@@ -10,7 +10,7 @@
 
 static int run_gui(Search *search, Query *query, const volatile sig_atomic_t *interrupted) {
   if (!Ris_initialized() && !Rinit(R_BACKEND_VULKAN)) return 1;
-  Rtheme_apply(R_THEME_DARK);
+  log_style_apply();
   Gui gui = { .view = viewport_create(search) };
   GuiTab initial = { .scope = SEARCH_ALL_SOURCES, .levels = search_levels(search), .follow = true };
   snprintf(initial.query, sizeof(initial.query), "%s", query->text);
@@ -37,7 +37,7 @@ static int start_session(Options *options) {
   if (options->input_count || options->dump || has_input_stream()) return session_run(options, run_gui);
 
   if (!Rinit(R_BACKEND_VULKAN)) return 1;
-  Rtheme_apply(R_THEME_DARK);
+  log_style_apply();
   if (!gui_choose_inputs(options)) {
     Rshutdown();
     return 0;

@@ -7,10 +7,28 @@ set(RAVEN_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(RAVEN_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(raven GIT_REPOSITORY https://github.com/oscar-soirey/Raven.git GIT_TAG 019ab35d039897ef427dee89092c5602b99f5abf)
 FetchContent_MakeAvailable(raven)
+find_package(Git REQUIRED)
+set(table_patch "${CMAKE_CURRENT_SOURCE_DIR}/raven-table-spans.patch")
+execute_process(
+  COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${table_patch}"
+  WORKING_DIRECTORY "${raven_SOURCE_DIR}"
+  RESULT_VARIABLE table_patch_applied
+  ERROR_QUIET
+)
+if(NOT table_patch_applied EQUAL 0)
+  execute_process(
+    COMMAND "${GIT_EXECUTABLE}" apply "${table_patch}"
+    WORKING_DIRECTORY "${raven_SOURCE_DIR}"
+    RESULT_VARIABLE table_patch_result
+  )
+  if(NOT table_patch_result EQUAL 0)
+    message(FATAL_ERROR "Could not apply the virtual-table highlighting patch to Raven")
+  endif()
+endif()
 file(GLOB CORE CONFIGURE_DEPENDS ../core/*.c)
 set(CMAKE_C_STANDARD 23)
 set(CMAKE_C_STANDARD_REQUIRED ON)
-add_library(gui_workspace STATIC keyboard.c workspace.c viewport.c explorer.c tabs.c inspector.c ../app/session.c ../app/options.c ${CORE})
+add_library(gui_workspace STATIC log_style.c keyboard.c workspace.c viewport.c explorer.c tabs.c inspector.c ../app/session.c ../app/options.c ${CORE})
 target_include_directories(gui_workspace PUBLIC . ../../include)
 target_compile_definitions(gui_workspace PUBLIC _GNU_SOURCE _DEFAULT_SOURCE _FILE_OFFSET_BITS=64 _XOPEN_SOURCE=700)
 target_link_libraries(gui_workspace PUBLIC raven::raven pthread)

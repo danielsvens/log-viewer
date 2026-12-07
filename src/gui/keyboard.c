@@ -144,7 +144,10 @@ int workspace_key_event(Rid window, const REvent *event, void *context) {
     gui->skip_slash = false;
     return event->codepoint == '/';
   }
-  if (event->type == R_EVENT_MOUSE_WHEEL && event->target == gui->table && event->wheel_y != 0) workspace_set_follow(gui, false);
+  if (event->type == R_EVENT_MOUSE_WHEEL && event->target == gui->table && event->wheel_y != 0) {
+    gui->restore = gui->restore_scroll = false;
+    workspace_set_follow(gui, false);
+  }
   if (event->type != R_EVENT_KEY_DOWN) return R_FALSE;
   gui->skip_slash = false;
 

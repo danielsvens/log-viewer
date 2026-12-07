@@ -14,6 +14,7 @@ typedef struct {
   Rid window, table, input, follow, pause, status_label, levels[LOG_LEVEL_COUNT];
   bool paused, syncing, restore, pending_g, skip_slash, confirming, restore_scroll;
   int shown, first_painted;
+  LogCellStyle cell_style;
   char error[160], last_label[512];
 } Gui;
 

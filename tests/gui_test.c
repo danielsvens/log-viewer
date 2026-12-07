@@ -75,7 +75,7 @@ static void test_interaction(void) {
   char first[] = "/tmp/gui-log-a-XXXXXX", second[] = "/tmp/gui-log-b-XXXXXX";
   assert(close(mkstemp(first)) == 0 && close(mkstemp(second)) == 0);
   append(first, "{\"level\":\"error\",\"message\":\"needle needle\"}\nINFO heartbeat\n");
-  append(second, "WARN retry\nDEBUG heartbeat\n");
+  append(second, "[WARN] retry\nDEBUG heartbeat\n");
 
   const char *paths[] = { first, second };
   Search *search;
@@ -83,6 +83,23 @@ static void test_interaction(void) {
   Gui gui = { 0 };
   open_workspace(&gui, search);
   await_count(&gui, 4);
+
+  double paint_deadline = seconds() + 3;
+  const char *json = Rtable_get_cell(gui.table, 0, COLUMN_MESSAGE);
+  while (*json != '{') {
+    frame(&gui);
+    assert(seconds() < paint_deadline);
+    json = Rtable_get_cell(gui.table, 0, COLUMN_MESSAGE);
+  }
+  assert(gui.cell_style.available && gui.cell_style.json && gui.cell_style.level == LOG_LEVEL_ERROR);
+  uint32_t key_color = 0, value_color = 0;
+  assert(log_style_span(gui.cell_style, true, json + 1, (int)strlen(json + 1), &key_color) == 7);
+  assert(log_style_span(gui.cell_style, true, json + 9, (int)strlen(json + 9), &value_color) == 7);
+  assert(key_color != value_color);
+
+  const char *warning = Rtable_get_cell(gui.table, 2, COLUMN_MESSAGE);
+  assert(!strcmp(warning, "[WARN] retry"));
+  assert(gui.cell_style.available && !gui.cell_style.json && gui.cell_style.level == LOG_LEVEL_WARN);
 
   submit(&gui, "~heartbeat");
   await_count(&gui, 2);

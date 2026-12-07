@@ -1,6 +1,7 @@
 #pragma once
 
 #include "explorer.h"
+#include "log_style.h"
 #include "log_viewer/core/query.h"
 
 typedef struct Viewport Viewport;
@@ -22,6 +23,6 @@ void viewport_inspect(Viewport *view, size_t row);
 typedef enum { COLUMN_RECORD, COLUMN_LEVEL, COLUMN_SOURCE, COLUMN_MESSAGE } LogColumn;
 
 void viewport_pan(Viewport *view, size_t horizontal);
-const char *viewport_cell(Viewport *view, size_t row, LogColumn column);
+const char *viewport_cell(Viewport *view, size_t row, LogColumn column, LogCellStyle *style);
 /* Transfers ownership of detail and sources to the UI thread. */
 ViewportUpdate viewport_update(Viewport *view);

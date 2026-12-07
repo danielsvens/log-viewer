@@ -15,6 +15,7 @@ typedef struct {
   char message[PREVIEW_BYTES + 1], number[24];
   const char *source;
   LogLevel level;
+  bool json;
 } Preview;
 
 struct Viewport {
@@ -60,6 +61,7 @@ read_rows(Search *search, size_t start, size_t count, size_t horizontal, Preview
     snprintf(row->number, sizeof(row->number), "%" PRIu64, record.id);
     row->source = record.source ? record.source : "";
     if (!log_level_detect(record.text, buffer->length, json, &row->level)) row->level = LOG_LEVEL_UNKNOWN;
+    row->json = !offset && json->root != nullptr;
   }
   return count;
 }
@@ -183,7 +185,7 @@ static void *read_viewport(void *context) {
       }
     }
     free(detail);
-    if (reload || inspect || snapshot || (!paused && previous.matches != status.matches)) Rwake_up();
+    if (reload || inspect || snapshot || (!paused && (previous.matches != status.matches || previous.searching != status.searching))) Rwake_up();
 
     struct timespec until = deadline(status.searching ? 2000000 : 50000000);
     if (!view->stop && view->request == request) pthread_cond_timedwait(&view->wake, &view->lock, &until);
@@ -289,11 +291,13 @@ void viewport_pan(Viewport *view, size_t horizontal) {
   pthread_mutex_unlock(&view->lock);
 }
 
-const char *viewport_cell(Viewport *view, size_t row, LogColumn column) {
+const char *viewport_cell(Viewport *view, size_t row, LogColumn column, LogCellStyle *style) {
   static char text[PREVIEW_BYTES + 1];
+  *style = (LogCellStyle){ 0 };
   pthread_mutex_lock(&view->lock);
   if (row >= view->cached_start && row - view->cached_start < view->cached_count) {
     const Preview *preview = &view->cache[row - view->cached_start];
+    *style = (LogCellStyle){ .level = preview->level, .json = preview->json, .available = true };
     const char *value = preview->message;
     if (column == COLUMN_RECORD) value = preview->number;
     else if (column == COLUMN_LEVEL) value = log_level_name(preview->level);

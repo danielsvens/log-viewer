@@ -15,13 +15,22 @@ static const char *cell(Rid table, int row, int column, void *context) {
   (void)table;
   Gui *gui = context;
   if (column == COLUMN_MESSAGE && row >= 0 && row < gui->first_painted) gui->first_painted = row;
-  return row < 0 ? "" : viewport_cell(gui->view, (size_t)row, (LogColumn)column);
+  return row < 0 ? "" : viewport_cell(gui->view, (size_t)row, (LogColumn)column, &gui->cell_style);
+}
+
+static int cell_span(Rid table, int row, int column, const char *text, int length, uint32_t *rgb, void *context) {
+  (void)table;
+  (void)row;
+  const Gui *gui = context;
+  if (column != COLUMN_LEVEL && column != COLUMN_MESSAGE) return 0;
+  return log_style_span(gui->cell_style, column == COLUMN_MESSAGE, text, length, rgb);
 }
 
 void workspace_set_follow(Gui *gui, bool enabled) {
   GuiTab *tab = tabs_active(gui->tabs);
   tab->follow = enabled;
   Rbutton_set_text(gui->follow, enabled ? "Follow: on" : "Follow: off");
+  Rbutton_set_style(gui->follow, enabled ? R_BUTTON_PRIMARY : R_BUTTON_DEFAULT);
   if (enabled) gui->restore = true;
 }
 
@@ -241,7 +250,7 @@ bool workspace_build(Gui *gui, const GuiTab *initial) {
   gui->follow = button(toolbar, "Follow", workspace_follow_clicked, gui);
   gui->pause = button(toolbar, "Pause", pause_clicked, gui);
   button(toolbar, "Inspect", inspect_selected, gui);
-  button(toolbar, "Help", workspace_help, gui);
+  Rbutton_set_style(button(toolbar, "Help", workspace_help, gui), R_BUTTON_FLAT);
 
   Rid levels = Rwidget_add_child(editor, Rwidget_create(R_WIDGET_HBOX));
   Rslot_set_padding(levels, 8, 2, 8, 6);
@@ -250,6 +259,7 @@ bool workspace_build(Gui *gui, const GuiTab *initial) {
   for (int i = 0; i < LOG_LEVEL_COUNT; i++) {
     gui->levels[i] = Rwidget_add_child(levels, Rcheckbox_create(labels[i]));
     Rcheckbox_set_changed_callback(gui->levels[i], levels_changed, gui);
+    log_style_level_control(gui->levels[i], (LogLevel)i);
   }
   button(levels, "All levels", workspace_all_levels, gui);
 
@@ -262,6 +272,8 @@ bool workspace_build(Gui *gui, const GuiTab *initial) {
   Rtable_add_column(gui->table, "Message", 1800);
   for (int i = COLUMN_RECORD; i <= COLUMN_MESSAGE; i++) Rtable_set_column_sortable(gui->table, i, R_FALSE);
   Rtable_set_virtual_rows(gui->table, 0, cell, gui);
+  Rtable_set_striped(gui->table, R_TRUE);
+  Rtable_set_cell_span_callback(gui->table, cell_span, gui);
   Rtable_set_activated_callback(gui->table, inspect, gui);
   Rtable_set_selection_changed_callback(gui->table, selected, gui);
 
@@ -306,18 +318,18 @@ void workspace_refresh(Gui *gui) {
     gui->shown = count;
   } else if (update.repaint) Rwidget_invalidate(gui->table);
 
-  if (count && (gui->restore || (tab->follow && changed))) {
+  /* Keep the scroll position while the first results arrive in batches. */
+  bool position = gui->restore ? !status.searching : tab->follow && changed;
+  if (count && position) {
     int row = tab->follow ? count - 1 : tab->selected;
     if (row < 0) row = 0;
-    if (row < count || !status.searching) {
-      workspace_move_selection(gui, row, tab->follow);
-      if (gui->restore_scroll && !tab->follow && tab->top < count) {
-        Rtable_scroll_to_row(gui->table, count - 1);
-        Rtable_scroll_to_row(gui->table, tab->top);
-      }
-      gui->restore_scroll = false;
-      gui->restore = false;
+    workspace_move_selection(gui, row, tab->follow);
+    if (gui->restore_scroll && !tab->follow && tab->top < count) {
+      Rtable_scroll_to_row(gui->table, count - 1);
+      Rtable_scroll_to_row(gui->table, tab->top);
     }
+    gui->restore_scroll = false;
+    gui->restore = false;
   }
 
   char label[sizeof(gui->last_label)];
