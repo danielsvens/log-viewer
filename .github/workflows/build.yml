@@ -118,7 +118,6 @@ jobs:
           tar -xf "$archive" -C "$RUNNER_TEMP" "$moltenvk_library" MoltenVK/LICENSE
           cmake -S src/gui -B build/gui -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=gcc-15 -DCMAKE_OBJC_COMPILER=clang \
-            -DCMAKE_EXE_LINKER_FLAGS=-static-libgcc \
             -DLOG_VIEWER_MOLTENVK_LIBRARY="$RUNNER_TEMP/$moltenvk_library"
           cmake --build build/gui --target log-viewer-gui gui-test --parallel 4
           ./build/gui/gui-test

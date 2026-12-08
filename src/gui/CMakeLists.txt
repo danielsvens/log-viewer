@@ -59,3 +59,8 @@ target_link_libraries(log-viewer-gui PRIVATE gui_workspace)
 
 add_executable(gui-test EXCLUDE_FROM_ALL ../../tests/gui_test.c)
 target_link_libraries(gui-test PRIVATE gui_workspace)
+
+if(APPLE AND LOG_VIEWER_MOLTENVK_LIBRARY AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
+  target_link_options(log-viewer-gui PRIVATE -static-libgcc)
+  target_link_options(gui-test PRIVATE -static-libgcc)
+endif()
