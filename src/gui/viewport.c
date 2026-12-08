@@ -59,13 +59,6 @@ read_rows(Search *search, size_t start, size_t count, size_t horizontal, Preview
 
     const char *message = record.text;
     size_t length = buffer->length;
-    JsonFieldSpan field;
-    bool decoded = json_workspace_log_field(json, "message", &field) == JSON_FIELD_FOUND || json_workspace_log_field(json, "msg", &field) == JSON_FIELD_FOUND;
-    if (decoded) {
-      message = field.text;
-      length = field.length;
-    }
-
     size_t offset = horizontal > length ? length : horizontal;
     while (offset < length && ((unsigned char)message[offset] & 0xc0) == 0x80) offset++;
     size_t end = length - offset > PREVIEW_BYTES ? offset + PREVIEW_BYTES : length;
@@ -77,7 +70,7 @@ read_rows(Search *search, size_t start, size_t count, size_t horizontal, Preview
     row->message[end - offset] = 0;
     snprintf(row->number, sizeof(row->number), "%" PRIu64, record.id);
     row->source = record.source ? record.source : "";
-    row->json = !decoded && !offset && json->root != nullptr;
+    row->json = !offset && json->root != nullptr;
   }
   return count;
 }

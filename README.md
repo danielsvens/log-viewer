@@ -35,9 +35,8 @@ selector to toggle levels. Press `s` to
 show or hide the source tree. Use the gear menu to toggle the **Source** column
 or pause display updates while indexing continues.
 
-The **Message** column shows the decoded message when a JSON record provides
-one. Search still uses the original record. Double-click a row or press Enter
-to inspect the full record. Press `f` to toggle follow. The footer shows
+The **Message** column shows the original log record. Double-click a row or press
+Enter to inspect the full record. Press `f` to toggle follow. The footer shows
 **Following** or **Follow off** beside the record counts when sources are open.
 Press Shift+G or End to jump to the newest record and enable follow. Following
 keeps the newest match visible as the window resizes. Press F1 for keyboard shortcuts.

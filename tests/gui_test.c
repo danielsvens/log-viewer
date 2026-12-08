@@ -221,12 +221,12 @@ static void test_interaction(void) {
 
   double paint_deadline = seconds() + 3;
   const char *message = Rtable_get_cell(gui.table, 0, COLUMN_MESSAGE);
-  while (strcmp(message, "needle needle")) {
+  while (strcmp(message, "{\"level\":\"error\",\"message\":\"needle \\u006Eeedle\"}")) {
     frame(&gui);
     assert(seconds() < paint_deadline);
     message = Rtable_get_cell(gui.table, 0, COLUMN_MESSAGE);
   }
-  assert(gui.cell_style.available && !gui.cell_style.json && gui.cell_style.level == LOG_LEVEL_ERROR);
+  assert(gui.cell_style.available && gui.cell_style.json && gui.cell_style.level == LOG_LEVEL_ERROR);
 
   const char *warning = Rtable_get_cell(gui.table, 2, COLUMN_MESSAGE);
   assert(!strcmp(warning, "[WARN] retry"));
