@@ -139,6 +139,9 @@ GuiTabs *tabs_create(Rid parent, const GuiTab *initial, void (*changed)(void *),
   }
 
   Rtab_view_set_documents(tabs->view, R_TRUE);
+  Rwidget_set_color(tabs->view, R_COLOR_HEADER, 0x11 / 255.0f, 0x18 / 255.0f, 0x20 / 255.0f, 1);
+  Rwidget_set_color(tabs->view, R_COLOR_TAB_ACTIVE, 0x22 / 255.0f, 0x2f / 255.0f, 0x3e / 255.0f, 1);
+  Rbutton_set_style(add, R_BUTTON_FLAT);
   Rpanel_set_spacing(tabs->row, GUI_SPACE_CONTROL);
   Rslot_set_halign(tabs->row, R_HALIGN_LEFT);
   Rslot_set_fill(tabs->strip, 1);
