@@ -1,0 +1,25 @@
+diff --git a/src/widgets/tab_view.c b/src/widgets/tab_view.c
+--- a/src/widgets/tab_view.c
++++ b/src/widgets/tab_view.c
+@@ -94,13 +94,10 @@
+ static rvn_vec2_t rvn_tab_view_measure(rvn_widget_t* widget) {
+-	rvn_widget_t* page = rvn_tab_view_page(widget);
+-	rvn_vec2_t desired = page ? rvn_widget_measure_slot(page) : rvn_vec2(0.0f, 0.0f);
+-	float bar = 0.0f;
+-	uint32_t i;
+-	/* documents: the major tabs fill the window, they do not grow with their pages
+-	 * (a page bigger than the room is cut, it never pushes out of the window) */
+-	if (rvn_tab_documents(widget)) return rvn_vec2(0.0f, rvn_tab_bar_height(widget) + 40.0f);
+-	for (i = 0; i < widget->child_count; i++) bar += rvn_tab_width(widget, widget->children[i]);
+-	desired.x = rvn_maxf(desired.x, bar);
+-	desired.y += rvn_tab_bar_height(widget);
+-	return desired;
++	float bar = 0.0f;
++	for (uint32_t i = 0; i < widget->child_count; i++) bar += rvn_tab_natural_width(widget, widget->children[i]);
++	if (rvn_tab_documents(widget)) return rvn_vec2(bar + 8.0f, rvn_tab_bar_height(widget) + 40.0f);
++	rvn_widget_t* page = rvn_tab_view_page(widget);
++	rvn_vec2_t desired = page ? rvn_widget_measure_slot(page) : rvn_vec2(0.0f, 0.0f);
++	desired.x = rvn_maxf(desired.x, bar);
++	desired.y += rvn_tab_bar_height(widget);
++	return desired;
+ }

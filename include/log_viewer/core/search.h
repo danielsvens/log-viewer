@@ -18,7 +18,7 @@ typedef struct {
   uint64_t history_epoch;
   bool searching, eof, cached;
   int error;
-  bool connector_failed;
+  bool connector_failed, connector_opening;
 } SearchStatus;
 
 typedef struct {
@@ -27,6 +27,7 @@ typedef struct {
   bool follow, searching, cached;
 } LogView;
 
+SourceOpenResult search_open_empty(Search **search, const char *expression);
 SourceOpenResult search_open(Search **search, const char *path, const char *expression, bool follow);
 SourceOpenResult search_open_paths(Search **search, const char *const *paths, size_t count, const char *expression, bool follow);
 /* Input values and tail must remain valid until search_close(). */

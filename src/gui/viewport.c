@@ -55,13 +55,29 @@ read_rows(Search *search, size_t start, size_t count, size_t horizontal, Preview
       continue;
     }
 
-    size_t offset = horizontal > buffer->length ? buffer->length : horizontal;
-    while (((unsigned char)record.text[offset] & 0xc0) == 0x80) offset++;
-    snprintf(row->message, sizeof(row->message), "%s", record.text + offset);
+    if (!log_level_detect(record.text, buffer->length, json, &row->level)) row->level = LOG_LEVEL_UNKNOWN;
+
+    const char *message = record.text;
+    size_t length = buffer->length;
+    JsonFieldSpan field;
+    bool decoded = json_workspace_log_field(json, "message", &field) == JSON_FIELD_FOUND || json_workspace_log_field(json, "msg", &field) == JSON_FIELD_FOUND;
+    if (decoded) {
+      message = field.text;
+      length = field.length;
+    }
+
+    size_t offset = horizontal > length ? length : horizontal;
+    while (offset < length && ((unsigned char)message[offset] & 0xc0) == 0x80) offset++;
+    size_t end = length - offset > PREVIEW_BYTES ? offset + PREVIEW_BYTES : length;
+    while (end < length && ((unsigned char)message[end] & 0xc0) == 0x80) end--;
+    for (size_t j = offset; j < end; j++) {
+      unsigned char byte = (unsigned char)message[j];
+      row->message[j - offset] = byte < 32 || byte == 127 ? ' ' : (char)byte;
+    }
+    row->message[end - offset] = 0;
     snprintf(row->number, sizeof(row->number), "%" PRIu64, record.id);
     row->source = record.source ? record.source : "";
-    if (!log_level_detect(record.text, buffer->length, json, &row->level)) row->level = LOG_LEVEL_UNKNOWN;
-    row->json = !offset && json->root != nullptr;
+    row->json = !decoded && !offset && json->root != nullptr;
   }
   return count;
 }

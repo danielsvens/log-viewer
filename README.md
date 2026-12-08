@@ -21,14 +21,26 @@ and run `log-viewer-gui` from the extracted directory.
 ./log-viewer-gui logs/ --filter '~error|warn'
 ```
 
-Start the GUI without log inputs to choose files, directories, Docker containers,
-or Kubernetes targets. The GUI accepts the terminal viewer's input options,
-including piped standard input. On Linux, it needs a Vulkan driver, the X11
+Start the GUI without inputs to open an empty workspace. Open the gear menu with a click or F10, and
+choose **Select sources…** to open or replace files, directories, Docker
+containers, or Kubernetes targets. You can also pass inputs on the command line
+or pipe logs into standard input. On Linux, it needs a Vulkan driver, the X11
 client library (`libX11`), and a Wayland or X11 session. The macOS release includes
 MoltenVK.
 
-Each tab keeps its query, log levels, source, selection, and follow setting.
-Double-click a row or press Enter to inspect the full record. Press F1 for help.
+Each tab keeps its query, severity selection, source scope, record selection,
+and follow setting. Click **New tab** or press `t` to add a tab. Scroll the tab
+strip horizontally when the tabs exceed the available space. Use the severity
+selector to toggle levels. Press `s` to
+show or hide the source tree. Use the gear menu to toggle the **Source** column
+or pause display updates while indexing continues.
+
+The **Message** column shows the decoded message when a JSON record provides
+one. Search still uses the original record. Double-click a row or press Enter
+to inspect the full record. Press `f` to toggle follow. The footer shows
+**Following** or **Follow off** beside the record counts when sources are open.
+Press Shift+G or End to jump to the newest record and enable follow. Following
+keeps the newest match visible as the window resizes. Press F1 for keyboard shortcuts.
 
 `make gui` builds the graphical executable at `build/gui/log-viewer-gui`. The first
 build fetches Raven. Run `make gui-test` to build and run the GUI tests without

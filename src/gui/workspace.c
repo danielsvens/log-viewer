@@ -6,32 +6,63 @@
 #include <stdlib.h>
 #include <string.h>
 
+static const char *const level_names[] = { "Error", "Warn", "Info", "Debug", "Unclassified", "All levels" };
+
 static Rid button(Rid parent, const char *label, RButtonClickedCallback callback, Gui *gui) {
   Rid widget = Rwidget_add_child(parent, Rbutton_create(label));
   Rbutton_set_clicked_callback(widget, callback, gui);
+  Rwidget_set_size(widget, -1, GUI_CONTROL_HEIGHT);
   return widget;
 }
+
+static void paint_gear(Rid widget, RPainter *painter, float width, float height, void *context) {
+  (void)context;
+  static const float points[][2] = {
+    { 0, -1 }, { .707f, -.707f }, { 1, 0 }, { .707f, .707f }, { 0, 1 }, { -.707f, .707f }, { -1, 0 }, { -.707f, -.707f },
+  };
+  float x = width / 2, y = height / 2;
+  float r, g, b, a;
+  Rwidget_get_color(widget, R_COLOR_TEXT, &r, &g, &b, &a);
+  for (size_t i = 0; i < 8; i++) {
+    size_t next = (i + 1) % 8;
+    float dx = points[i][0], dy = points[i][1];
+    Rdraw_line(painter, x + dx * 4.5f, y + dy * 4.5f, x + points[next][0] * 4.5f, y + points[next][1] * 4.5f, 1.8f, r, g, b, a);
+    Rdraw_line(painter, x + dx * 4.5f, y + dy * 4.5f, x + dx * 6.7f, y + dy * 6.7f, 2.2f, r, g, b, a);
+  }
+}
+
+static void paint_chevron(Rid widget, RPainter *painter, float width, float height, void *context) {
+  (void)context;
+  float x = width / 2, y = height / 2;
+  float r, g, b, a;
+  Rwidget_get_color(widget, R_COLOR_TEXT, &r, &g, &b, &a);
+  Rdraw_line(painter, x - 3, y - 1.5f, x, y + 1.5f, 1, r, g, b, a);
+  Rdraw_line(painter, x, y + 1.5f, x + 3, y - 1.5f, 1, r, g, b, a);
+}
+
+static LogColumn log_column(const Gui *gui, int column) { return !gui->show_source && column == COLUMN_SOURCE ? COLUMN_MESSAGE : (LogColumn)column; }
 
 static const char *cell(Rid table, int row, int column, void *context) {
   (void)table;
   Gui *gui = context;
-  if (column == COLUMN_MESSAGE && row >= 0 && row < gui->first_painted) gui->first_painted = row;
-  return row < 0 ? "" : viewport_cell(gui->view, (size_t)row, (LogColumn)column, &gui->cell_style);
+  LogColumn field = log_column(gui, column);
+  if (field == COLUMN_MESSAGE && row >= 0 && row < gui->first_painted) gui->first_painted = row;
+  return row < 0 ? "" : viewport_cell(gui->view, (size_t)row, field, &gui->cell_style);
 }
 
 static int cell_span(Rid table, int row, int column, const char *text, int length, uint32_t *rgb, void *context) {
   (void)table;
   (void)row;
   const Gui *gui = context;
-  if (column != COLUMN_LEVEL && column != COLUMN_MESSAGE) return 0;
-  return log_style_span(gui->cell_style, column == COLUMN_MESSAGE, text, length, rgb);
+  LogColumn field = log_column(gui, column);
+  if (field != COLUMN_LEVEL && field != COLUMN_MESSAGE) return 0;
+  return log_style_span(gui->cell_style, field == COLUMN_MESSAGE, text, length, rgb);
 }
 
 void workspace_set_follow(Gui *gui, bool enabled) {
   GuiTab *tab = tabs_active(gui->tabs);
   tab->follow = enabled;
-  Rbutton_set_text(gui->follow, enabled ? "Follow: on" : "Follow: off");
-  Rbutton_set_style(gui->follow, enabled ? R_BUTTON_PRIMARY : R_BUTTON_DEFAULT);
+  Rlabel_set_text(gui->follow, enabled ? "Following" : "Follow off");
   if (enabled) gui->restore = true;
 }
 
@@ -39,7 +70,15 @@ void workspace_sync_controls(Gui *gui) {
   GuiTab *tab = tabs_active(gui->tabs);
   gui->syncing = true;
   Rtext_input_set_text(gui->input, tab->query);
-  for (int i = 0; i < LOG_LEVEL_COUNT; i++) Rcheckbox_set_checked(gui->levels[i], (tab->levels >> i) & 1);
+  const char *caption = "Mixed levels";
+  if (tab->levels == LOG_LEVELS_ALL) caption = level_names[LOG_LEVEL_COUNT];
+  else if (!tab->levels) caption = "No levels";
+  else
+    for (int i = 0; i < LOG_LEVEL_COUNT; i++) {
+      if (tab->levels == (1u << i)) caption = level_names[i];
+    }
+  Rlabel_set_text(gui->severity_label, caption);
+  Rwidget_set_accessible_name(gui->severity, caption);
   workspace_set_follow(gui, tab->follow);
   explorer_set_scope(gui->explorer, tab->scope);
   gui->syncing = false;
@@ -53,7 +92,6 @@ void workspace_configure(Gui *gui) {
   if (gui->paused) {
     gui->paused = false;
     viewport_pause(gui->view, false);
-    Rbutton_set_text(gui->pause, "Pause");
   }
 
   viewport_pan(gui->view, tab->horizontal);
@@ -90,33 +128,6 @@ static void filter(Rid widget, const char *text, void *context) {
 
 void workspace_clear_filter(Rid widget, void *context) { filter(widget, "", context); }
 
-void workspace_follow_clicked(Rid widget, void *context) {
-  (void)widget;
-  Gui *gui = context;
-  workspace_set_follow(gui, !tabs_active(gui->tabs)->follow);
-}
-
-static void pause_clicked(Rid widget, void *context) {
-  Gui *gui = context;
-  gui->paused = !gui->paused;
-  viewport_pause(gui->view, gui->paused);
-  Rbutton_set_text(widget, gui->paused ? "Resume" : "Pause");
-}
-
-static void levels_changed(Rid widget, int checked, void *context) {
-  (void)widget;
-  (void)checked;
-  Gui *gui = context;
-  if (gui->syncing) return;
-
-  GuiTab *tab = tabs_active(gui->tabs);
-  tab->levels = 0;
-  for (int i = 0; i < LOG_LEVEL_COUNT; i++) {
-    if (Rcheckbox_is_checked(gui->levels[i])) tab->levels |= 1u << i;
-  }
-  workspace_configure(gui);
-}
-
 void workspace_all_levels(Rid widget, void *context) {
   (void)widget;
   Gui *gui = context;
@@ -136,10 +147,10 @@ void workspace_source_action(ExplorerAction action, size_t scope, void *context)
   if (action == EXPLORER_RECONNECT) viewport_reconnect(gui->view, scope);
 }
 
-static void toggle_explorer(Rid widget, void *context) {
-  (void)widget;
-  Gui *gui = context;
+void workspace_toggle_tree(Gui *gui) {
   explorer_toggle(gui->explorer);
+  gui->tree_visible = !gui->tree_visible;
+  if (!gui->tree_visible) Rwidget_focus(gui->table);
 }
 
 static void selected(Rid widget, int row, void *context) {
@@ -154,11 +165,6 @@ static void inspect(Rid widget, int row, void *context) {
   (void)widget;
   Gui *gui = context;
   if (row >= 0) viewport_inspect(gui->view, (size_t)row);
-}
-
-static void inspect_selected(Rid widget, void *context) {
-  Gui *gui = context;
-  inspect(widget, Rtable_get_selected(gui->table), gui);
 }
 
 static void dismiss_dialog(Rid widget, void *context) {
@@ -199,10 +205,7 @@ static void quit_decided(Rid content, int result, void *context) {
   (void)content;
   Gui *gui = context;
   gui->confirming = false;
-  if (result == R_MESSAGE_RESULT_YES) {
-    Rwindow_set_close_callback(gui->window, nullptr, nullptr);
-    Rwindow_close(gui->window);
-  }
+  gui->quit_requested = result == R_MESSAGE_RESULT_YES;
 }
 
 static int confirm_quit(Rid window, void *context) {
@@ -238,6 +241,168 @@ void workspace_move_selection(Gui *gui, int64_t destination, bool follow) {
   Rtable_scroll_to_row(gui->table, row);
 }
 
+static void set_columns(Gui *gui) {
+  int selection = Rtable_get_selected(gui->table);
+  Rtable_clear_columns(gui->table);
+  Rtable_add_column(gui->table, "Record", 80);
+  Rtable_add_column(gui->table, "Level", 72);
+  if (gui->show_source) Rtable_add_column(gui->table, "Source", 150);
+  int message = Rtable_add_column(gui->table, "Message", 160);
+  Rtable_set_column_fill(gui->table, message, 1);
+  for (int i = 0; i <= message; i++) Rtable_set_column_sortable(gui->table, i, R_FALSE);
+  Rtable_set_virtual_rows(gui->table, gui->shown, cell, gui);
+  if (selection >= 0) {
+    Rtable_set_selected(gui->table, selection);
+    Rtable_scroll_to_row(gui->table, selection);
+  }
+}
+
+void workspace_present_sources(Gui *gui, size_t count, const char *name) {
+  gui->input_count = count;
+  gui->show_source = count > 1;
+  Rlabel_set_text(gui->source_label, name);
+  Rwidget_set_tooltip(gui->source_label, name);
+  Rwidget_set_visibility(gui->source_label, count ? R_VISIBLE : R_COLLAPSED);
+  Rwidget_set_visibility(gui->empty, count ? R_COLLAPSED : R_VISIBLE);
+  Rwidget_set_visibility(gui->follow, count ? R_VISIBLE : R_COLLAPSED);
+  set_columns(gui);
+}
+
+typedef enum { SELECT_SOURCES, TOGGLE_TREE, TOGGLE_COLUMN, TOGGLE_PAUSE, SHOW_HELP, SETTINGS_COUNT } SettingsItem;
+
+static void popup_closed(Rid content, int result, void *context) {
+  Gui *gui = context;
+  Rid anchor = gui->popup_anchor;
+  gui->popup = R_INVALID_ID;
+  gui->popup_count = 0;
+  Rwidget_destroy(content);
+  if (Rwidget_is_valid(anchor)) Rwidget_focus(anchor);
+  if (!result) return;
+
+  int item = result - 1;
+  switch ((SettingsItem)item) {
+  case SELECT_SOURCES:
+    gui->select_sources = true;
+    break;
+  case TOGGLE_TREE:
+    workspace_toggle_tree(gui);
+    break;
+  case TOGGLE_COLUMN:
+    gui->show_source = !gui->show_source;
+    set_columns(gui);
+    break;
+  case TOGGLE_PAUSE:
+    gui->paused = !gui->paused;
+    viewport_pause(gui->view, gui->paused);
+    break;
+  case SHOW_HELP:
+    workspace_help(0, gui);
+    break;
+  case SETTINGS_COUNT:
+    break;
+  }
+}
+
+static void update_level_rows(Gui *gui) {
+  LogLevelMask mask = tabs_active(gui->tabs)->levels;
+  for (int i = 0; i <= LOG_LEVEL_COUNT; i++) {
+    bool checked = i == LOG_LEVEL_COUNT ? mask == LOG_LEVELS_ALL : (mask >> i) & 1;
+    char caption[64];
+    snprintf(caption, sizeof(caption), "[%c]  %s", checked ? 'x' : ' ', level_names[i]);
+    Rbutton_set_text(gui->popup_items[i], caption);
+  }
+}
+
+static void popup_item_clicked(Rid widget, void *context) {
+  Gui *gui = context;
+  for (int i = 0; i < gui->popup_count; i++) {
+    if (gui->popup_items[i] != widget) continue;
+    if (gui->popup_anchor == gui->severity) {
+      GuiTab *tab = tabs_active(gui->tabs);
+      if (i == LOG_LEVEL_COUNT) tab->levels = LOG_LEVELS_ALL;
+      else tab->levels ^= 1u << i;
+      workspace_sync_controls(gui);
+      workspace_configure(gui);
+      update_level_rows(gui);
+    } else Rpopup_close(widget, i + 1);
+    return;
+  }
+}
+
+static void open_popup(Rid anchor, void *context) {
+  Gui *gui = context;
+  if (gui->popup_count) {
+    Rpopup_close(gui->popup, 0);
+    return;
+  }
+
+  if (gui->choosing_sources) return;
+  gui->popup_anchor = anchor;
+  gui->popup = Rwidget_create(R_WIDGET_BORDER);
+  bool gear = anchor == gui->gear;
+  float width = gear ? GUI_SETTINGS_WIDTH : GUI_SEVERITY_WIDTH + 56;
+  Rwidget_set_size(gui->popup, width, -1);
+  Rborder_set_padding(gui->popup, GUI_SPACE_CONTROL, GUI_SPACE_CONTROL, GUI_SPACE_CONTROL, GUI_SPACE_CONTROL);
+  float r, g, b, a;
+  Rwidget_get_color(anchor, R_COLOR_POPUP, &r, &g, &b, &a);
+  Rborder_set_background(gui->popup, r, g, b, a);
+  Rwidget_get_color(anchor, R_COLOR_POPUP_BORDER, &r, &g, &b, &a);
+  Rborder_set_outline(gui->popup, 1, r, g, b, a);
+  Rid rows = Rwidget_add_child(gui->popup, Rwidget_create(R_WIDGET_VBOX));
+  const char *settings[] = {
+    "Select sources…",
+    gui->tree_visible ? "Hide source tree (s)" : "Show source tree (s)",
+    gui->show_source ? "Hide Source column" : "Show Source column",
+    gui->paused ? "Resume updates" : "Pause updates",
+    "Keyboard shortcuts (F1)",
+  };
+  gui->popup_count = gear ? SETTINGS_COUNT : LOG_LEVEL_COUNT + 1;
+  for (int i = 0; i < gui->popup_count; i++) {
+    gui->popup_items[i] = button(rows, gear ? settings[i] : "", popup_item_clicked, gui);
+    Rbutton_set_style(gui->popup_items[i], R_BUTTON_FLAT);
+    Rslot_set_halign(Rwidget_get_child(gui->popup_items[i], 0), R_HALIGN_LEFT);
+    if (!gear && i < LOG_LEVEL_COUNT) log_style_severity_text(gui->popup_items[i], (LogLevel)i);
+  }
+
+  if (!gear) update_level_rows(gui);
+
+  float x, y, w, h;
+  Rwidget_get_rect(anchor, &x, &y, &w, &h);
+  Rpopup_open(gui->window, gui->popup, x + w - width, y + h + GUI_SPACE_CONTROL, popup_closed, gui);
+  Rwidget_focus(gui->popup_items[0]);
+}
+
+void workspace_open_settings(Gui *gui) { open_popup(gui->gear, gui); }
+
+bool workspace_popup_key(Gui *gui, RKey key, bool shift) {
+  if (!gui->popup_count) return false;
+  Rid focused = Rwindow_get_focused_widget(gui->window);
+  int index = 0;
+  for (int i = 0; i < gui->popup_count; i++) {
+    if (gui->popup_items[i] == focused) index = i;
+  }
+
+  switch (key) {
+  case R_KEY_ESCAPE:
+    Rpopup_close(gui->popup, 0);
+    return true;
+  case R_KEY_ENTER:
+  case R_KEY_KP_ENTER:
+    popup_item_clicked(gui->popup_items[index], gui);
+    return true;
+  case R_KEY_UP:
+  case R_KEY_DOWN:
+  case R_KEY_TAB: {
+    int delta = key == R_KEY_UP || (key == R_KEY_TAB && shift) ? -1 : 1;
+    int next = (index + gui->popup_count + delta) % gui->popup_count;
+    Rwidget_focus(gui->popup_items[next]);
+    return true;
+  }
+  default:
+    return key != R_KEY_SPACE;
+  }
+}
+
 bool workspace_build(Gui *gui, const GuiTab *initial) {
   /* A distant log jump should paint its destination immediately. */
   Raccessibility_set_reduce_motion(R_TRUE);
@@ -247,72 +412,89 @@ bool workspace_build(Gui *gui, const GuiTab *initial) {
   Rid root = Rwidget_create(R_WIDGET_VBOX);
   Rwindow_set_content(gui->window, root);
 
+  Rid top = Rwidget_add_child(root, Rwidget_create(R_WIDGET_HBOX));
+  Rslot_set_padding(top, GUI_SPACE_EDGE, GUI_SPACE_EDGE, GUI_SPACE_EDGE, GUI_SPACE_CONTROL);
+  Rpanel_set_spacing(top, GUI_SPACE_CONTROL);
+  Rid tab_container = Rwidget_add_child(top, Rwidget_create(R_WIDGET_VBOX));
+  Rslot_set_fill(tab_container, 1);
+  gui->tabs = tabs_create(tab_container, initial, tab_changed, gui);
+  gui->source_label = Rwidget_add_child(top, Rlabel_create(""));
+  Rslot_set_valign(gui->source_label, R_VALIGN_CENTER);
+  Rwidget_set_max_size(gui->source_label, 192, GUI_CONTROL_HEIGHT);
+  gui->gear = button(top, nullptr, open_popup, gui);
+  Rwidget_set_size(gui->gear, GUI_CONTROL_HEIGHT, GUI_CONTROL_HEIGHT);
+  Rwidget_set_tooltip(gui->gear, "Workspace settings (F10)");
+  Rwidget_set_accessible_name(gui->gear, "Workspace settings");
+  Rid icon = Rwidget_add_child(gui->gear, Rwidget_create(R_WIDGET_CUSTOM));
+  Rwidget_set_hit_testable(icon, R_FALSE);
+  Rcustom_set_paint_callback(icon, paint_gear, nullptr);
+
+  Rid toolbar = Rwidget_add_child(root, Rwidget_create(R_WIDGET_HBOX));
+  Rslot_set_padding(toolbar, GUI_SPACE_EDGE, 0, GUI_SPACE_EDGE, GUI_SPACE_CONTROL);
+  Rpanel_set_spacing(toolbar, GUI_SPACE_CONTROL);
+  gui->input = Rwidget_add_child(toolbar, Rwidget_create(R_WIDGET_TEXT_INPUT));
+  Rslot_set_fill(gui->input, 1);
+  Rwidget_set_size(gui->input, -1, GUI_CONTROL_HEIGHT);
+  Rtext_input_set_placeholder(gui->input, "Filter logs · Enter to apply");
+  Rtext_input_set_committed_callback(gui->input, filter, gui);
+  gui->severity = button(toolbar, nullptr, open_popup, gui);
+  Rwidget_set_size(gui->severity, GUI_SEVERITY_WIDTH, GUI_CONTROL_HEIGHT);
+  Rwidget_set_tooltip(gui->severity, "Filter by severity");
+  Rid severity_content = Rwidget_add_child(gui->severity, Rwidget_create(R_WIDGET_HBOX));
+  Rwidget_set_hit_testable(severity_content, R_FALSE);
+  gui->severity_label = Rwidget_add_child(severity_content, Rlabel_create(""));
+  Rslot_set_fill(gui->severity_label, 1);
+  Rslot_set_valign(gui->severity_label, R_VALIGN_CENTER);
+  Rlabel_set_text_align(gui->severity_label, R_TEXT_ALIGN_CENTER);
+  Rid chevron = Rwidget_add_child(severity_content, Rwidget_create(R_WIDGET_CUSTOM));
+  Rwidget_set_size(chevron, 8, 8);
+  Rslot_set_valign(chevron, R_VALIGN_CENTER);
+  Rwidget_set_hit_testable(chevron, R_FALSE);
+  Rcustom_set_paint_callback(chevron, paint_chevron, nullptr);
+
   Rid workspace = Rwidget_add_child(root, Rwidget_create(R_WIDGET_SPLITTER));
   Rsplitter_set_orientation(workspace, R_HORIZONTAL);
   Rsplitter_set_min_pane_size(workspace, 160);
   Rslot_set_fill(workspace, 1);
-  Rslot_set_padding(workspace, GUI_SPACE_EDGE, GUI_SPACE_EDGE, GUI_SPACE_EDGE, 0);
+  Rslot_set_padding(workspace, GUI_SPACE_EDGE, 0, GUI_SPACE_EDGE, 0);
   gui->explorer = explorer_create(workspace, workspace_source_action, gui);
+  explorer_toggle(gui->explorer);
   Rid editor = Rwidget_add_child(workspace, Rwidget_create(R_WIDGET_VBOX));
   Rslot_set_fill(editor, 0.78f);
 
-  Rid top = Rwidget_add_child(editor, Rwidget_create(R_WIDGET_HBOX));
-  Rpanel_set_spacing(top, GUI_SPACE_CONTROL);
-  Rslot_set_valign(button(top, "Sources", toggle_explorer, gui), R_VALIGN_CENTER);
-  Rid tab_container = Rwidget_add_child(top, Rwidget_create(R_WIDGET_VBOX));
-  Rslot_set_fill(tab_container, 1);
-  gui->tabs = tabs_create(tab_container, initial, tab_changed, gui);
-  Rid help_button = button(top, "Help", workspace_help, gui);
-  Rslot_set_valign(help_button, R_VALIGN_CENTER);
-  Rbutton_set_style(help_button, R_BUTTON_FLAT);
-
-  Rid toolbar = Rwidget_add_child(editor, Rwidget_create(R_WIDGET_HBOX));
-  Rslot_set_padding(toolbar, 0, GUI_SPACE_CONTROL, 0, 0);
-  Rpanel_set_spacing(toolbar, GUI_SPACE_EDGE);
-
-  Rid filter_group = Rwidget_add_child(toolbar, Rwidget_create(R_WIDGET_HBOX));
-  Rslot_set_fill(filter_group, 1);
-  Rpanel_set_spacing(filter_group, GUI_SPACE_CONTROL);
-  gui->input = Rwidget_add_child(filter_group, Rwidget_create(R_WIDGET_TEXT_INPUT));
-  Rslot_set_fill(gui->input, 1);
-  Rtext_input_set_placeholder(gui->input, "Filter logs · Enter to apply");
-  Rtext_input_set_committed_callback(gui->input, filter, gui);
-  Rbutton_set_style(button(filter_group, "Clear", workspace_clear_filter, gui), R_BUTTON_FLAT);
-
-  Rid view_actions = Rwidget_add_child(toolbar, Rwidget_create(R_WIDGET_HBOX));
-  Rpanel_set_spacing(view_actions, GUI_SPACE_CONTROL);
-  gui->follow = button(view_actions, "Follow", workspace_follow_clicked, gui);
-  gui->pause = button(view_actions, "Pause", pause_clicked, gui);
-  button(view_actions, "Inspect", inspect_selected, gui);
-
-  Rid levels = Rwidget_add_child(editor, Rwidget_create(R_WIDGET_HBOX));
-  Rslot_set_padding(levels, 0, GUI_SPACE_CONTROL, 0, GUI_SPACE_EDGE);
-  Rpanel_set_spacing(levels, GUI_SPACE_CONTROL);
-  static const char *const labels[] = { "Error", "Warn", "Info", "Debug", "Unclassified" };
-  for (int i = 0; i < LOG_LEVEL_COUNT; i++) {
-    gui->levels[i] = Rwidget_add_child(levels, Rcheckbox_create(labels[i]));
-    Rcheckbox_set_changed_callback(gui->levels[i], levels_changed, gui);
-    log_style_severity_text(gui->levels[i], (LogLevel)i);
-  }
-  Rbutton_set_style(button(levels, "All levels", workspace_all_levels, gui), R_BUTTON_FLAT);
-
-  gui->table = Rwidget_add_child(editor, Rwidget_create(R_WIDGET_TABLE));
-  Rslot_set_fill(gui->table, 1);
+  Rid records = Rwidget_add_child(editor, Rwidget_create(R_WIDGET_OVERLAY));
+  Rslot_set_fill(records, 1);
+  gui->table = Rwidget_add_child(records, Rwidget_create(R_WIDGET_TABLE));
   Rwidget_set_font(gui->table, Rfont_get_monospace());
-  Rtable_add_column(gui->table, "Record", 80);
-  Rtable_add_column(gui->table, "Level", 72);
-  Rtable_add_column(gui->table, "Source", 150);
-  Rtable_add_column(gui->table, "Message", 1800);
-  for (int i = COLUMN_RECORD; i <= COLUMN_MESSAGE; i++) Rtable_set_column_sortable(gui->table, i, R_FALSE);
+  Rwidget_set_metric(gui->table, R_METRIC_ROW_HEIGHT, GUI_LOG_ROW_HEIGHT);
+  Rwidget_set_metric(gui->table, R_METRIC_CONTROL_HEIGHT, GUI_LOG_ROW_HEIGHT);
   Rtable_set_virtual_rows(gui->table, 0, cell, gui);
   Rtable_set_striped(gui->table, R_TRUE);
   Rtable_set_cell_span_callback(gui->table, cell_span, gui);
   Rtable_set_activated_callback(gui->table, inspect, gui);
   Rtable_set_selection_changed_callback(gui->table, selected, gui);
 
+  gui->empty = Rwidget_add_child(records, Rwidget_create(R_WIDGET_VBOX));
+  Rslot_set_halign(gui->empty, R_HALIGN_CENTER);
+  Rslot_set_valign(gui->empty, R_VALIGN_CENTER);
+  Rwidget_set_hit_testable(gui->empty, R_FALSE);
+  Rpanel_set_spacing(gui->empty, GUI_SPACE_CONTROL);
+  Rid heading = Rwidget_add_child(gui->empty, Rlabel_create("No sources open"));
+  Rlabel_set_text_size(heading, 18);
+  Rslot_set_halign(heading, R_HALIGN_CENTER);
+  Rwidget_set_hit_testable(heading, R_FALSE);
+  Rid hint = Rwidget_add_child(gui->empty, Rlabel_create("Choose Select sources… from the gear menu."));
+  Rwidget_set_hit_testable(hint, R_FALSE);
+
   gui->inspector = inspector_create(editor, gui->table);
-  gui->status_label = Rwidget_add_child(root, Rlabel_create("Opening logs…"));
-  Rslot_set_padding(gui->status_label, GUI_SPACE_EDGE, GUI_SPACE_CONTROL, GUI_SPACE_EDGE, GUI_SPACE_CONTROL);
+  Rid footer = Rwidget_add_child(root, Rwidget_create(R_WIDGET_HBOX));
+  Rslot_set_padding(footer, GUI_SPACE_EDGE, GUI_SPACE_CONTROL, GUI_SPACE_EDGE, GUI_SPACE_EDGE);
+  Rpanel_set_spacing(footer, GUI_SPACE_CONTROL);
+  gui->status_label = Rwidget_add_child(footer, Rlabel_create(""));
+  Rslot_set_valign(gui->status_label, R_VALIGN_CENTER);
+  gui->follow = Rwidget_add_child(footer, Rlabel_create(""));
+  Rslot_set_valign(gui->follow, R_VALIGN_CENTER);
+  workspace_present_sources(gui, 0, "");
   if (!gui->tabs || !gui->inspector || !gui->explorer) return false;
 
   workspace_sync_controls(gui);
@@ -325,6 +507,12 @@ bool workspace_build(Gui *gui, const GuiTab *initial) {
 }
 
 void workspace_refresh(Gui *gui) {
+  /* Native input dispatch may still need the window after a quit keystroke. */
+  if (gui->quit_requested) {
+    Rwindow_set_close_callback(gui->window, nullptr, nullptr);
+    Rwindow_close(gui->window);
+    return;
+  }
   GuiTab *tab = tabs_active(gui->tabs);
   if (!gui->restore && gui->first_painted != INT_MAX) tab->top = gui->first_painted;
   gui->first_painted = INT_MAX;
@@ -351,7 +539,15 @@ void workspace_refresh(Gui *gui) {
     gui->shown = count;
   } else if (update.repaint) Rwidget_invalidate(gui->table);
 
-  bool position_selection = gui->restore ? !status.searching : tab->follow && changed;
+  float width, height;
+  Rwidget_get_rect(gui->table, nullptr, nullptr, &width, &height);
+  bool resized = width != gui->table_width || height != gui->table_height;
+  gui->table_width = width;
+  gui->table_height = height;
+
+  bool restore_pending = gui->restore && status.searching;
+  bool position_selection = gui->restore ? !restore_pending : tab->follow && changed;
+  if (tab->follow && resized) position_selection = true;
   if (count && position_selection) {
     int row = tab->follow ? count - 1 : tab->selected;
     if (row < 0) row = 0;
@@ -361,7 +557,7 @@ void workspace_refresh(Gui *gui) {
       Rtable_scroll_to_row(gui->table, tab->top);
     }
     gui->restore_scroll = false;
-    gui->restore = false;
+    gui->restore = restore_pending;
   }
 
   char label[sizeof(gui->last_label)];

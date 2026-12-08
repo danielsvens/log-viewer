@@ -439,8 +439,9 @@ static void *search_worker(void *context) {
   return nullptr;
 }
 
-static SourceOpenResult
-open_inputs(Search **output, const char *const *paths, const InputSpec *inputs, size_t count, const char *tail, const char *expression, bool follow) {
+static SourceOpenResult open_inputs(
+    Search **output, const char *const *paths, const InputSpec *inputs, size_t count, const char *tail, const char *expression, bool follow, bool empty
+) {
   *output = nullptr;
 
   Search *search = calloc(1, sizeof(*search));
@@ -469,7 +470,10 @@ open_inputs(Search **output, const char *const *paths, const InputSpec *inputs, 
     return SOURCE_OPEN_ERROR;
   }
 
-  SourceOpenResult opened = inputs ? source_set_open_inputs(&search->sources, inputs, count, tail) : source_set_open(&search->sources, paths, count);
+  SourceOpenResult opened = SOURCE_OPENED;
+  if (empty) search->sources.eof = true;
+  else if (inputs) opened = source_set_open_inputs(&search->sources, inputs, count, tail);
+  else opened = source_set_open(&search->sources, paths, count);
 
   if (opened != SOURCE_OPENED) {
     int saved = errno;
@@ -496,12 +500,16 @@ open_inputs(Search **output, const char *const *paths, const InputSpec *inputs, 
   return SOURCE_OPENED;
 }
 
+SourceOpenResult search_open_empty(Search **output, const char *expression) {
+  return open_inputs(output, nullptr, nullptr, 0, nullptr, expression, false, true);
+}
+
 SourceOpenResult search_open_paths(Search **output, const char *const *paths, size_t count, const char *expression, bool follow) {
-  return open_inputs(output, paths, nullptr, count, "1000", expression, follow);
+  return open_inputs(output, paths, nullptr, count, "1000", expression, follow, false);
 }
 
 SourceOpenResult search_open_inputs(Search **output, const InputSpec *inputs, size_t count, const char *tail, const char *expression, bool follow) {
-  return open_inputs(output, nullptr, inputs, count, tail, expression, follow);
+  return open_inputs(output, nullptr, inputs, count, tail, expression, follow, false);
 }
 
 void search_reconnect(Search *search) {
@@ -693,14 +701,20 @@ static SearchStatus status_locked(Search *search) {
   bool cached = has_preview(search);
 
   bool connector_failed = search->sources.kube_failed;
-  for (size_t i = 0; i < search->sources.count; i++)
-    connector_failed |= search->sources.entries[i].source.managed && search->sources.entries[i].source.connection == CONNECTION_ERROR;
+  bool connector_opening = kube_discovering(&search->sources);
+  for (size_t i = 0; i < search->sources.count; i++) {
+    const LogSource *source = &search->sources.entries[i].source;
+    if (!source->managed) continue;
+    connector_failed |= source->connection == CONNECTION_ERROR;
+    connector_opening |= source->connection == CONNECTION_PENDING || source->connection == CONNECTION_RESOLVING;
+  }
 
   size_t matches = current ? search->matches : 0;
 
   if (cached) matches = search->preview.matches;
 
   return (SearchStatus){ .connector_failed = connector_failed,
+                         .connector_opening = connector_opening,
                          .cached = cached,
                          .reused = current ? search->reused : 0,
                          .cache_bytes = search->cache_bytes + snapshot_bytes(&search->preview),

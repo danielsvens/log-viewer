@@ -21,6 +21,7 @@ GuiTab *tabs_active(GuiTabs *tabs);
 void tabs_new(GuiTabs *tabs);
 void tabs_close(GuiTabs *tabs);
 void tabs_cycle(GuiTabs *tabs, int delta);
+void tabs_reset_sources(GuiTabs *tabs);
 void tabs_destroy(GuiTabs *tabs);
 
 #endif
