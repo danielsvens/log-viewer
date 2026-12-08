@@ -25,7 +25,7 @@ struct KubeTarget {
   size_t group;
   ManagedProcess command;
   KubeDiscoveryStage stage;
-  bool configured, done, failed;
+  bool configured, done, failed, discovered;
   unsigned int retry;
   long next;
   struct json_value_s *replicas;
@@ -515,6 +515,7 @@ static bool apply_discovery(SourceSet *set, KubeTarget *target, struct json_valu
 }
 
 static void finish_discovery(SourceSet *set, KubeTarget *target, bool follow) {
+  target->discovered = true;
   target->retry = 0;
   target->next = process_seconds() + DISCOVERY_INTERVAL_SECONDS;
   target->stage = KUBE_RESOURCE;
@@ -548,6 +549,13 @@ static void complete_discovery_command(SourceSet *set, KubeTarget *target, int r
   free(output);
   free(diagnostic);
   json_workspace_destroy(&workspace);
+}
+
+bool kube_discovering(const SourceSet *set) {
+  for (size_t i = 0; i < set->target_count; i++) {
+    if (!set->targets[i].discovered) return true;
+  }
+  return false;
 }
 
 bool kube_poll(SourceSet *set, bool follow) {

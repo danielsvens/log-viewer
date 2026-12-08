@@ -12,7 +12,7 @@ typedef struct {
   Options chosen;
   Rid window, list, status;
   Rid files, folder, container, target, context, namespace_input, docker_tail, kube_tail;
-  bool accepted, cancelled;
+  bool accepted;
 } Chooser;
 
 static void show_status(Chooser *chooser, const char *text) {
@@ -31,13 +31,9 @@ void gui_release_chosen_inputs(Options *options) {
   for (size_t i = 0; i < options->input_count; i++) free_input(&options->inputs[i]);
 
   free(options->inputs);
-  free(options->paths);
   free((char *)options->docker_tail);
   options->inputs = nullptr;
   options->input_count = 0;
-  options->paths = nullptr;
-  options->path = nullptr;
-  options->path_count = 0;
   options->docker_tail = nullptr;
 }
 
@@ -170,7 +166,6 @@ static void remove_selected(Rid button, void *data) {
 }
 
 static void open_session(Rid button, void *data) {
-  (void)button;
   Chooser *chooser = data;
   Options *chosen = &chooser->chosen;
   if (!chosen->input_count) {
@@ -184,27 +179,19 @@ static void open_session(Rid button, void *data) {
     return;
   }
 
-  char **paths = calloc(chosen->input_count, sizeof(*paths));
-  char *docker_tail = strdup(tail);
-  if (!paths || !docker_tail) {
-    free(paths);
-    free(docker_tail);
+  chosen->docker_tail = strdup(tail);
+  if (!chosen->docker_tail) {
     show_status(chooser, "Unable to open these sources.");
     return;
   }
 
-  for (size_t i = 0; i < chosen->input_count; i++) {
-    if (chosen->inputs[i].kind == INPUT_PATH) paths[chosen->path_count++] = (char *)chosen->inputs[i].value;
-  }
-  chosen->paths = paths;
-  chosen->path = paths[0];
-  chosen->docker_tail = docker_tail;
   chooser->accepted = true;
+  Rdialog_close(button, R_MESSAGE_RESULT_YES);
 }
 
 static void cancel(Rid button, void *data) {
-  (void)button;
-  ((Chooser *)data)->cancelled = true;
+  (void)data;
+  Rdialog_close(button, R_MESSAGE_RESULT_CANCEL);
 }
 
 static Rid add_row(Rid root) {
@@ -230,17 +217,17 @@ static Rid add_field(Rid row, float label_width, const char *label, const char *
   return input;
 }
 
-bool gui_choose_inputs(Options *options) {
+bool gui_choose_inputs(Rid window, Options *options) {
   if (!options || options->input_count) return false;
-  Chooser chooser = { .window = Rwindow_create("Open log sources", 740, 530, R_WINDOW_DEFAULT) };
-  if (chooser.window == R_INVALID_ID) return false;
-
-  Rwindow_set_min_size(chooser.window, 560, 420);
-  Rid border = Rwidget_create(R_WIDGET_BORDER);
-  Rwindow_set_content(chooser.window, border);
-  Rborder_set_padding(border, GUI_SPACE_SECTION, GUI_SPACE_SECTION, GUI_SPACE_SECTION, GUI_SPACE_SECTION);
-  Rid root = Rwidget_add_child(border, Rwidget_create(R_WIDGET_VBOX));
+  Chooser chooser = { .window = window };
+  Rid root = Rwidget_create(R_WIDGET_VBOX);
+  int width, height;
+  Rwindow_get_size(window, &width, &height);
+  Rwidget_set_size(root, width > 800 ? 720 : width - 48, height > 580 ? 500 : height - 48);
   Rpanel_set_spacing(root, GUI_SPACE_CONTROL);
+
+  Rid title = Rwidget_add_child(root, Rlabel_create("Select sources"));
+  Rlabel_set_text_size(title, 18);
 
   Rid local = add_row(root);
   chooser.files = add_button(local, "Add files…", browse, &chooser);
@@ -277,8 +264,7 @@ bool gui_choose_inputs(Options *options) {
   add_button(actions, "Cancel", cancel, &chooser);
   Rbutton_set_style(add_button(actions, "Open sources", open_session, &chooser), R_BUTTON_PRIMARY);
 
-  while (!chooser.accepted && !chooser.cancelled && Rwindow_is_valid(chooser.window) && Rwait_frame(-1)) {}
-  if (Rwindow_is_valid(chooser.window)) Rwindow_destroy(chooser.window);
+  Rdialog_run(window, root);
 
   if (!chooser.accepted) {
     gui_release_chosen_inputs(&chooser.chosen);
@@ -288,9 +274,6 @@ bool gui_choose_inputs(Options *options) {
   free(options->inputs);
   options->inputs = chooser.chosen.inputs;
   options->input_count = chooser.chosen.input_count;
-  options->path = chooser.chosen.path;
-  options->paths = chooser.chosen.paths;
-  options->path_count = chooser.chosen.path_count;
   options->docker_tail = chooser.chosen.docker_tail;
   return true;
 }

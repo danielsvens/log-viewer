@@ -1,0 +1,10 @@
+diff --git a/src/widgets/table.c b/src/widgets/table.c
+--- a/src/widgets/table.c
++++ b/src/widgets/table.c
+@@ -132,4 +132,4 @@
+ static float rvn_table_header_height(const rvn_widget_t* widget) {
+-	const rvn_table_t* table = (const rvn_table_t*)widget;
+-	return table->show_header && table->column_count > 0 ? rvn_table_row_height(widget) + 4.0f : 0.0f;
++	const rvn_table_t* table = (const rvn_table_t*)widget;
++	return table->show_header && table->column_count > 0 ? rvn_widget_metric(widget, R_METRIC_CONTROL_HEIGHT) : 0.0f;
+ }

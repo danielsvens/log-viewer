@@ -9,7 +9,7 @@ FetchContent_Declare(raven GIT_REPOSITORY https://github.com/oscar-soirey/Raven.
 FetchContent_MakeAvailable(raven)
 find_package(Git REQUIRED)
 set(LOG_VIEWER_MOLTENVK_LIBRARY "" CACHE FILEPATH "Optional macOS static MoltenVK library")
-set(raven_patches raven-table-spans.patch raven-json-tokens.patch)
+set(raven_patches raven-table-spans.patch raven-json-tokens.patch raven-table-header.patch raven-tab-strip.patch)
 if(APPLE AND LOG_VIEWER_MOLTENVK_LIBRARY)
   list(APPEND raven_patches raven-static-moltenvk.patch)
 endif()

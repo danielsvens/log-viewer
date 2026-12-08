@@ -5,7 +5,7 @@
 #include <stdlib.h>
 
 struct GuiTabs {
-  Rid row, view;
+  Rid row, strip, view;
   size_t next_id;
   void (*changed)(void *);
   void *context;
@@ -69,7 +69,10 @@ void tabs_new(GuiTabs *tabs) {
   GuiTab initial = { .levels = current->levels, .scope = current->scope, .follow = true, .selected = -1 };
   Rid page = append_tab(tabs, &initial);
 
-  if (page != R_INVALID_ID) Rtab_view_show_tab(tabs->view, page);
+  if (page != R_INVALID_ID) {
+    Rtab_view_show_tab(tabs->view, page);
+    Rscroll_box_scroll_to_end(tabs->strip);
+  }
 }
 
 static int close_page(Rid view, int index, Rid page, void *context) {
@@ -126,7 +129,8 @@ GuiTabs *tabs_create(Rid parent, const GuiTab *initial, void (*changed)(void *),
     return nullptr;
   }
 
-  tabs->view = Rwidget_add_child(tabs->row, Rwidget_create(R_WIDGET_TAB_VIEW));
+  tabs->strip = Rwidget_add_child(tabs->row, Rwidget_create(R_WIDGET_SCROLL_BOX));
+  tabs->view = Rwidget_add_child(tabs->strip, Rwidget_create(R_WIDGET_TAB_VIEW));
   Rid add = Rwidget_add_child(tabs->row, Rbutton_create("New tab"));
 
   if (tabs->view == R_INVALID_ID || add == R_INVALID_ID) {
@@ -135,10 +139,18 @@ GuiTabs *tabs_create(Rid parent, const GuiTab *initial, void (*changed)(void *),
   }
 
   Rtab_view_set_documents(tabs->view, R_TRUE);
+  Rwidget_set_color(tabs->view, R_COLOR_HEADER, 0x11 / 255.0f, 0x18 / 255.0f, 0x20 / 255.0f, 1);
+  Rwidget_set_color(tabs->view, R_COLOR_TAB_ACTIVE, 0x22 / 255.0f, 0x2f / 255.0f, 0x3e / 255.0f, 1);
+  Rbutton_set_style(add, R_BUTTON_FLAT);
   Rpanel_set_spacing(tabs->row, GUI_SPACE_CONTROL);
+  Rslot_set_halign(tabs->row, R_HALIGN_LEFT);
+  Rslot_set_fill(tabs->strip, 1);
+  Rscroll_box_set_orientation(tabs->strip, R_HORIZONTAL);
+  Rwidget_set_size(tabs->strip, -1, GUI_CONTROL_HEIGHT);
+  Rwidget_set_metric(tabs->strip, R_METRIC_SCROLLBAR_SIZE, 8);
   Rslot_set_valign(add, R_VALIGN_CENTER);
-  Rwidget_set_size(tabs->view, -1, Rwidget_get_metric(tabs->view, R_METRIC_CONTROL_HEIGHT) + 10);
-  Rslot_set_fill(tabs->view, 1);
+  Rwidget_set_metric(tabs->view, R_METRIC_CONTROL_HEIGHT, GUI_CONTROL_HEIGHT - 10);
+  Rwidget_set_size(add, -1, GUI_CONTROL_HEIGHT);
   Rbutton_set_clicked_callback(add, new_clicked, tabs);
 
   GuiTab defaults = { .levels = LOG_LEVELS_ALL, .scope = SEARCH_ALL_SOURCES, .follow = true, .selected = -1 };
@@ -158,4 +170,15 @@ void tabs_destroy(GuiTabs *tabs) {
 
   if (Rwidget_is_valid(tabs->row)) Rwidget_destroy(tabs->row);
   free(tabs);
+}
+
+void tabs_reset_sources(GuiTabs *tabs) {
+  int count = Rtab_view_get_tab_count(tabs->view);
+  for (int i = 0; i < count; i++) {
+    GuiTab *tab = Rwidget_get_user_handle(Rtab_view_get_tab(tabs->view, i));
+    tab->scope = SEARCH_ALL_SOURCES;
+    tab->selected = -1;
+    tab->top = 0;
+    tab->horizontal = 0;
+  }
 }

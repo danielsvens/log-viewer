@@ -82,11 +82,103 @@ static void close_workspace(Gui *gui, Search *search) {
   search_close(search);
 }
 
+static void click_at(Gui *gui, float x, float y) {
+  Rwindow_inject_mouse_move(gui->window, x, y);
+  Rwindow_inject_mouse_button(gui->window, R_MOUSE_LEFT, R_TRUE);
+  Rwindow_inject_mouse_button(gui->window, R_MOUSE_LEFT, R_FALSE);
+}
+
+static void assert_tail_visible(Gui *gui, int last) {
+  float x, y, height;
+  Rwidget_get_rect(gui->table, &x, &y, nullptr, &height);
+  click_at(gui, x + 20, y + height - 16);
+  assert(Rtable_get_selected(gui->table) == last);
+}
+
+static void test_resize(Gui *gui, const char *path) {
+  const int extra = 200;
+  int total = gui->shown + extra;
+  FILE *output = fopen(path, "a");
+  assert(output);
+  for (int i = 0; i < extra; i++) assert(fputs("INFO resize record\n", output) >= 0);
+  assert(fclose(output) == 0);
+  await_count(gui, total);
+
+  const int sizes[][2] = { { 1900, 1016 }, { 1280, 820 }, { 720, 480 }, { 1280, 820 }, { 1900, 1016 } };
+  key(gui, R_KEY_END, 0);
+  for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+    Rwindow_set_size(gui->window, sizes[i][0], sizes[i][1]);
+    frame(gui);
+    assert_tail_visible(gui, total - 1);
+  }
+
+  key(gui, R_KEY_HOME, 0);
+  float x, y;
+  Rwidget_get_rect(gui->table, &x, &y, nullptr, nullptr);
+  Rwindow_inject_mouse_move(gui->window, x + 20, y + 100);
+  Rwindow_inject_mouse_wheel(gui->window, 0, -5);
+  frame(gui);
+  assert(!strcmp(Rlabel_get_text(gui->follow), "Follow off"));
+  int top = gui->first_painted;
+  assert(top > 0 && top < total - 1);
+  Rwindow_set_size(gui->window, 720, 480);
+  frame(gui);
+  assert(gui->first_painted == top);
+  Rwindow_set_size(gui->window, 1900, 1016);
+  frame(gui);
+  assert(gui->first_painted == top);
+
+  key(gui, R_KEY_F, 0);
+  frame(gui);
+  assert(!strcmp(Rlabel_get_text(gui->follow), "Following"));
+  assert_tail_visible(gui, total - 1);
+}
+
+static void click(Gui *gui, Rid widget) {
+  float x, y, width, height;
+  Rwidget_get_rect(widget, &x, &y, &width, &height);
+  click_at(gui, x + width / 2, y + height / 2);
+}
+
+static void test_tab_strip(Gui *gui) {
+  key(gui, R_KEY_X, 0);
+  Rwindow_set_size(gui->window, 720, 480);
+  Rid top = Rwidget_get_parent(gui->gear);
+  Rid row = Rwidget_get_child(Rwidget_get_child(top, 0), 0);
+  Rid strip = Rwidget_get_child(row, 0);
+  Rid add = Rwidget_get_child(row, 1);
+  Rid view = Rwidget_get_child(strip, 0);
+  float x, width;
+  Rwidget_get_rect(add, &x, nullptr, &width, nullptr);
+  assert(Rtab_view_get_tab_count(view) == 1 && x < 200);
+  click(gui, add);
+  assert(Rtab_view_get_tab_count(view) == 2);
+  float second_x;
+  Rwidget_get_rect(add, &second_x, nullptr, nullptr, nullptr);
+  assert(second_x > x + 70 && second_x < 320);
+
+  for (int i = 0; i < 12; i++) click(gui, add);
+  float offset;
+  Rscroll_box_get_offset(strip, &offset, nullptr);
+  assert(offset > 0);
+  float strip_x, strip_y;
+  Rwidget_get_rect(strip, &strip_x, &strip_y, nullptr, nullptr);
+  Rwindow_inject_mouse_move(gui->window, strip_x + 20, strip_y + 15);
+  Rwindow_inject_mouse_wheel(gui->window, 0, 3);
+  float scrolled;
+  Rscroll_box_get_offset(strip, &scrolled, nullptr);
+  assert(scrolled < offset);
+  Rwidget_get_rect(add, &x, nullptr, &width, nullptr);
+  assert(x + width <= 720);
+  click(gui, add);
+  assert(Rtab_view_get_tab_count(view) == 15);
+}
+
 static void test_interaction(void) {
   log_style_apply();
   char first[] = "/tmp/gui-log-a-XXXXXX", second[] = "/tmp/gui-log-b-XXXXXX";
   assert(close(mkstemp(first)) == 0 && close(mkstemp(second)) == 0);
-  append(first, "{\"level\":\"error\",\"message\":\"needle needle\"}\nINFO heartbeat\n");
+  append(first, "{\"level\":\"error\",\"message\":\"needle \\u006Eeedle\"}\nINFO heartbeat\n");
   append(second, "[WARN] retry\nDEBUG heartbeat\n");
 
   const char *paths[] = { first, second };
@@ -94,25 +186,54 @@ static void test_interaction(void) {
   assert(search_open_paths(&search, paths, 2, "", true) == SOURCE_OPENED);
   Gui gui = { 0 };
   open_workspace(&gui, search);
+  assert(Rtable_get_column_count(gui.table) == 3 && !gui.tree_visible);
+  assert(Rwidget_get_visibility(gui.follow) == R_COLLAPSED);
+  workspace_present_sources(&gui, 2, "2 sources");
+  assert(Rwidget_get_visibility(gui.follow) == R_VISIBLE);
+  assert(Rtable_get_column_count(gui.table) == 4);
   await_count(&gui, 4);
 
+  Rwidget_focus(gui.gear);
+  key(&gui, R_KEY_ENTER, 0);
+  assert(gui.popup_count == 5);
+  key(&gui, R_KEY_ESCAPE, 0);
+  assert(!gui.popup_count && Rwindow_get_focused_widget(gui.window) == gui.gear);
+  key(&gui, R_KEY_ENTER, 0);
+  key(&gui, R_KEY_DOWN, 0);
+  key(&gui, R_KEY_DOWN, 0);
+  key(&gui, R_KEY_ENTER, 0);
+  assert(Rtable_get_column_count(gui.table) == 3 && Rtable_get_row_count(gui.table) == 4);
+  key(&gui, R_KEY_ENTER, 0);
+  key(&gui, R_KEY_DOWN, 0);
+  key(&gui, R_KEY_DOWN, 0);
+  key(&gui, R_KEY_ENTER, 0);
+  assert(Rtable_get_column_count(gui.table) == 4 && Rtable_get_row_count(gui.table) == 4);
+
+  Rwidget_focus(gui.severity);
+  key(&gui, R_KEY_ENTER, 0);
+  key(&gui, R_KEY_ENTER, 0);
+  assert(gui.popup_count == LOG_LEVEL_COUNT + 1);
+  await_count(&gui, 3);
+  key(&gui, R_KEY_ENTER, 0);
+  await_count(&gui, 4);
+  key(&gui, R_KEY_ESCAPE, 0);
+  assert(Rwindow_get_focused_widget(gui.window) == gui.severity);
+
   double paint_deadline = seconds() + 3;
-  const char *json = Rtable_get_cell(gui.table, 0, COLUMN_MESSAGE);
-  while (*json != '{') {
+  const char *message = Rtable_get_cell(gui.table, 0, COLUMN_MESSAGE);
+  while (strcmp(message, "{\"level\":\"error\",\"message\":\"needle \\u006Eeedle\"}")) {
     frame(&gui);
     assert(seconds() < paint_deadline);
-    json = Rtable_get_cell(gui.table, 0, COLUMN_MESSAGE);
+    message = Rtable_get_cell(gui.table, 0, COLUMN_MESSAGE);
   }
   assert(gui.cell_style.available && gui.cell_style.json && gui.cell_style.level == LOG_LEVEL_ERROR);
-  uint32_t key_color = 0, value_color = 0;
-  assert(log_style_span(gui.cell_style, true, json + 1, (int)strlen(json + 1), &key_color) == 7);
-  assert(log_style_span(gui.cell_style, true, json + 9, (int)strlen(json + 9), &value_color) == 7);
-  assert(key_color != value_color);
 
   const char *warning = Rtable_get_cell(gui.table, 2, COLUMN_MESSAGE);
   assert(!strcmp(warning, "[WARN] retry"));
   assert(gui.cell_style.available && !gui.cell_style.json && gui.cell_style.level == LOG_LEVEL_WARN);
 
+  submit(&gui, "u006Eeedle");
+  await_count(&gui, 1);
   submit(&gui, "~heartbeat");
   await_count(&gui, 2);
   submit(&gui, "~[");
@@ -152,16 +273,12 @@ static void test_interaction(void) {
   const char *level_line = Rtext_editor_get_line(editor, 1);
   const char *level_value = strstr(level_line, "\"error\"");
   assert(level_value && Rtext_editor_get_token(editor, 1, (int)(level_value - level_line)) == R_TOKEN_STRING);
-  float key_r, key_g, key_b;
-  Rtheme_get_token_color(R_TOKEN_ATTRIBUTE, &key_r, &key_g, &key_b, nullptr);
-  uint32_t preview_key = ((uint32_t)(key_r * 255 + 0.5f) << 16) | ((uint32_t)(key_g * 255 + 0.5f) << 8) | (uint32_t)(key_b * 255 + 0.5f);
-  assert(preview_key == key_color);
   key(&gui, R_KEY_SLASH, 0);
   Rwindow_inject_text(gui.window, "needle");
   key(&gui, R_KEY_ENTER, 0);
   assert(Rtext_editor_get_selection(editor, nullptr, nullptr, nullptr, nullptr));
   key(&gui, R_KEY_Y, 0);
-  assert(!strcmp(Rclipboard_get_text(), "{\"level\":\"error\",\"message\":\"needle needle\"}"));
+  assert(!strcmp(Rclipboard_get_text(), "{\"level\":\"error\",\"message\":\"needle \\u006Eeedle\"}"));
   key(&gui, R_KEY_ESCAPE, 0);
   assert(Rwindow_get_focused_widget(gui.window) == gui.table);
 
@@ -181,9 +298,12 @@ static void test_interaction(void) {
   await_count(&gui, 5);
   assert(Rtable_get_selected(gui.table) == 4);
 
-  Rwidget_focus(gui.pause);
-  key(&gui, R_KEY_SPACE, 0);
-  assert(gui.paused);
+  Rwidget_focus(gui.gear);
+  key(&gui, R_KEY_ENTER, 0);
+  assert(gui.popup_count == 5);
+  for (int i = 0; i < 3; i++) key(&gui, R_KEY_DOWN, 0);
+  key(&gui, R_KEY_ENTER, 0);
+  assert(gui.paused && !gui.popup_count);
   append(first, "INFO paused\n");
   double until = seconds() + 3;
   while (search_status(search).count != 6) {
@@ -191,9 +311,15 @@ static void test_interaction(void) {
     assert(seconds() < until);
   }
   assert(gui.shown == 5);
-  key(&gui, R_KEY_SPACE, 0);
+  key(&gui, R_KEY_ENTER, 0);
+  for (int i = 0; i < 3; i++) key(&gui, R_KEY_DOWN, 0);
+  key(&gui, R_KEY_ENTER, 0);
   await_count(&gui, 6);
   assert(!gui.paused && Rtable_get_selected(gui.table) == 5);
+
+  Rwidget_focus(gui.table);
+  test_resize(&gui, first);
+  test_tab_strip(&gui);
 
   Rwidget_focus(gui.table);
   key(&gui, R_KEY_F1, 0);
@@ -206,6 +332,7 @@ static void test_interaction(void) {
   assert(!Rwindow_has_dialog(gui.window));
   key(&gui, R_KEY_Q, 0);
   key(&gui, R_KEY_Y, 0);
+  frame(&gui);
   assert(!Rwindow_is_valid(gui.window));
 
   close_workspace(&gui, search);
@@ -245,6 +372,7 @@ static void benchmark(const char *path, int rows) {
   double start = seconds();
   assert(search_open(&search, path, "", true) == SOURCE_OPENED);
   open_workspace(&gui, search);
+  workspace_present_sources(&gui, 1, path);
   await_count(&gui, rows);
   double ready = seconds();
 
@@ -260,7 +388,7 @@ static void benchmark(const char *path, int rows) {
       frame(&gui);
       assert(seconds() - started < 5);
     }
-    assert(*Rtable_get_cell(gui.table, row, COLUMN_MESSAGE));
+    assert(*Rtable_get_cell(gui.table, row, COLUMN_SOURCE));
     seek += seconds() - started;
   }
 

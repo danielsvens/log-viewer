@@ -238,7 +238,15 @@ static void save_collapsed_branches(Explorer *explorer, const ExplorerSnapshot *
 }
 
 void explorer_apply(Explorer *explorer, const ExplorerSnapshot *snapshot) {
-  if (!explorer || !snapshot) return;
+  if (!explorer) return;
+  if (!snapshot) {
+    Rtree_view_clear_items(explorer->tree);
+    explorer_snapshot_destroy(explorer->snapshot);
+    free(explorer->items);
+    explorer->snapshot = nullptr;
+    explorer->items = nullptr;
+    return;
+  }
   if (same_tree(explorer->snapshot, snapshot)) {
     for (size_t i = 0; i < snapshot->count; i++) {
       Rid item = explorer->items[i];

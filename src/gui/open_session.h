@@ -1,16 +1,13 @@
 #pragma once
 
+#include <Raven.h>
 #include "log_viewer/app/options.h"
 
 /*
- * Call on Raven's UI thread after options_parse returned OPTIONS_RUN with zero
- * inputs. Cancellation leaves Options intact, including its parser-owned array.
- * Success frees that array and installs owned inputs, their strings, a paths
- * index (path and paths[i] alias input values), and a copy of docker_tail.
- * Other fields retain their original ownership, including the borrowed filter.
+ * Call on Raven's UI thread with zero inputs. Cancellation leaves Options
+ * intact. Success installs owned inputs and a copy of docker_tail.
  */
-bool gui_choose_inputs(Options *options);
+bool gui_choose_inputs(Rid window, Options *options);
 
-/* After successful selection, call once in place of free(options->inputs).
- * Clears the owned fields. Never pass a populated CLI-parsed Options here. */
+/* Release owned fields after the search closes. Only pass chosen inputs. */
 void gui_release_chosen_inputs(Options *options);
