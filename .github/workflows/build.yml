@@ -29,7 +29,7 @@ jobs:
       - name: Install dependencies
         run: |
           apt-get update
-          apt-get install --yes --no-install-recommends libncurses-dev python3
+          apt-get install --yes --no-install-recommends ca-certificates cmake git libncurses-dev libx11-dev python3
 
       - name: Run debug tests
         run: make --jobs=2 MODE=debug test
@@ -40,12 +40,32 @@ jobs:
       - name: Check allocation cleanup and failure paths
         run: make MODE=release memcheck
 
-      - name: Save tested binary
+      - name: Build and test the graphical viewer
+        run: |
+          make gui-test
+          test "$(printf 'GUI release smoke\n' | ./build/gui/log-viewer-gui --dump)" = 'GUI release smoke'
+
+      - name: Save tested terminal binary
         if: inputs.package
         uses: actions/upload-artifact@v7
         with:
           name: linux-x86_64-binary
           path: log-viewer
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Stage graphical viewer and licenses
+        if: inputs.package
+        run: |
+          install -D -m 755 build/gui/log-viewer-gui build/gui-release/log-viewer-gui
+          sh .github/scripts/stage-raven-licenses.sh build/gui/_deps/raven-src build/gui-release/licenses
+
+      - name: Save tested graphical binary
+        if: inputs.package
+        uses: actions/upload-artifact@v7
+        with:
+          name: gui-linux-x86_64
+          path: build/gui-release/
           if-no-files-found: error
           retention-days: 7
 
@@ -74,7 +94,7 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          brew install gcc@15 ncurses make
+          brew install cmake gcc@15 ncurses make
           echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
           echo "$(brew --prefix gcc@15)/bin" >> "$GITHUB_PATH"
 
@@ -87,7 +107,30 @@ jobs:
           make --jobs=2 CC=gcc-15 MODE=release \
             NCURSES_LIBS="$ncurses_prefix/lib/libncursesw.a" LDFLAGS=-static-libgcc test
 
-      - name: Sign and verify standalone binary
+      - name: Build and test the graphical viewer
+        run: |
+          archive="$RUNNER_TEMP/MoltenVK-macos.tar"
+          curl --fail --location --silent --show-error \
+            https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-macos.tar \
+            -o "$archive"
+          printf '%s  %s\n' f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e "$archive" | shasum -a 256 -c
+          moltenvk_library=MoltenVK/MoltenVK/static/MoltenVK.xcframework/macos-arm64_x86_64/libMoltenVK.a
+          tar -xf "$archive" -C "$RUNNER_TEMP" "$moltenvk_library" MoltenVK/LICENSE
+          cmake -S src/gui -B build/gui -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc-15 -DCMAKE_OBJC_COMPILER=clang \
+            -DLOG_VIEWER_MOLTENVK_LIBRARY="$RUNNER_TEMP/$moltenvk_library"
+          build_log="$RUNNER_TEMP/log-viewer-gui-build.log"
+          if ! cmake --build build/gui --target log-viewer-gui gui-test --parallel 4 2>&1 | tee "$build_log"; then
+            awk '/(^|[[:space:]])(fatal error|error|ld):|^Undefined symbols|referenced from:/ && count++ < 12 {
+              gsub(/%/, "%25"); gsub(/\r/, "%0D"); print "::error::" $0
+            }' "$build_log"
+            exit 1
+          fi
+          ./build/gui/gui-test
+          test "$(printf 'GUI release smoke\n' | ./build/gui/log-viewer-gui --dump)" = 'GUI release smoke'
+          python3 .github/scripts/check_macos_binary.py ./build/gui/log-viewer-gui
+
+      - name: Sign and verify standalone binaries
         if: inputs.package
         working-directory: ${{ runner.temp }}
         env:
@@ -96,30 +139,40 @@ jobs:
           # A flat bundle heuristic can treat the checkout as the executable's bundle.
           # Sign a separate file outside that directory, with an unrelated parent name.
           signing_dir="$(mktemp -d "$RUNNER_TEMP/log-viewer-signing-XXXXXX")"
-          binary="$signing_dir/log-viewer"
-          install -m 755 "$GITHUB_WORKSPACE/log-viewer" "$binary"
-          test "$(lipo -archs "$binary")" = "$EXPECTED_ARCH"
-          codesign --force --sign - --timestamp=none \
-            --identifier io.github.danielsvens.log-viewer "$binary"
-          codesign --verify --strict --verbose=2 "$binary"
-          python3 "$GITHUB_WORKSPACE/.github/scripts/check_macos_binary.py" "$binary"
-          mkdir -p "$GITHUB_WORKSPACE/build/macos"
-          install -m 755 "$binary" "$GITHUB_WORKSPACE/build/macos/log-viewer"
-          cmp "$binary" "$GITHUB_WORKSPACE/build/macos/log-viewer"
+          sign_binary() {
+            local source="$1" destination="$2" name="$3"
+            local binary="$signing_dir/$name"
+            install -m 755 "$GITHUB_WORKSPACE/$source" "$binary"
+            test "$(lipo -archs "$binary")" = "$EXPECTED_ARCH"
+            codesign --force --sign - --timestamp=none \
+              --identifier "io.github.danielsvens.$name" "$binary"
+            codesign --verify --strict --verbose=2 "$binary"
+            python3 "$GITHUB_WORKSPACE/.github/scripts/check_macos_binary.py" "$binary"
+            mkdir -p "$GITHUB_WORKSPACE/$destination"
+            install -m 755 "$binary" "$GITHUB_WORKSPACE/$destination/$name"
+            cmp "$binary" "$GITHUB_WORKSPACE/$destination/$name"
+          }
+          sign_binary log-viewer build/macos log-viewer
+          sign_binary build/gui/log-viewer-gui build/gui-release log-viewer-gui
 
-      - name: Smoke-test signed binary
+      - name: Smoke-test signed binaries
         if: inputs.package
         env:
           LOG_VIEWER_BIN: build/macos/log-viewer
         run: |
           ./build/macos/log-viewer --help
           python3 tests/test.py
+          ./build/gui-release/log-viewer-gui --help
+          test "$(printf 'GUI release smoke\n' | ./build/gui-release/log-viewer-gui --dump)" = 'GUI release smoke'
 
-      - name: Stage third-party license
+      - name: Stage third-party licenses
         if: inputs.package
         run: |
           mkdir -p build/macos/licenses
           cp "$(brew --prefix ncurses)/COPYING" build/macos/licenses/ncurses.txt
+          mkdir -p build/gui-release/licenses
+          cp "$RUNNER_TEMP/MoltenVK/LICENSE" build/gui-release/licenses/MoltenVK.txt
+          sh .github/scripts/stage-raven-licenses.sh build/gui/_deps/raven-src build/gui-release/licenses
 
       - name: Save tested macOS binary
         if: inputs.package
@@ -127,6 +180,15 @@ jobs:
         with:
           name: macos-${{ matrix.arch }}-binary
           path: build/macos/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Save tested graphical binary
+        if: inputs.package
+        uses: actions/upload-artifact@v7
+        with:
+          name: gui-macos-${{ matrix.arch }}
+          path: build/gui-release/
           if-no-files-found: error
           retention-days: 7
 

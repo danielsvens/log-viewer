@@ -75,6 +75,13 @@ jobs:
           name: macos-x86_64-binary
           path: build/tested/macos-x86_64/
 
+      - name: Download tested graphical binaries
+        if: steps.plan.outputs.publish == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: gui-*
+          path: build/tested/
+
       - name: Package release
         if: steps.plan.outputs.publish == 'true'
         env:
@@ -92,6 +99,16 @@ jobs:
               cp -R "build/tested/$platform/licenses" "build/package/$package/"
             fi
             tar -C build/package -czf "dist/$package.tar.gz" "$package"
+
+            gui_package="log-viewer-gui-${RELEASE_TAG}-${platform}"
+            gui_artifact="build/tested/gui-$platform"
+            mkdir -p "build/package/$gui_package/include"
+            install -m 755 "$gui_artifact/log-viewer-gui" "dist/log-viewer-gui-$platform"
+            install -m 755 "$gui_artifact/log-viewer-gui" "build/package/$gui_package/log-viewer-gui"
+            cp LICENSE README.md "build/package/$gui_package/"
+            cp include/json.h "build/package/$gui_package/include/"
+            cp -R "$gui_artifact/licenses" "build/package/$gui_package/"
+            tar -C build/package -czf "dist/$gui_package.tar.gz" "$gui_package"
           done
           cp build/tested/macos-arm64/licenses/ncurses.txt dist/NCURSES-LICENSE.txt
           cd dist
