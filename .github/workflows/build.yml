@@ -128,6 +128,7 @@ jobs:
           fi
           ./build/gui/gui-test
           test "$(printf 'GUI release smoke\n' | ./build/gui/log-viewer-gui --dump)" = 'GUI release smoke'
+          python3 .github/scripts/check_macos_binary.py ./build/gui/log-viewer-gui
 
       - name: Sign and verify standalone binaries
         if: inputs.package

@@ -61,6 +61,17 @@ add_executable(gui-test EXCLUDE_FROM_ALL ../../tests/gui_test.c)
 target_link_libraries(gui-test PRIVATE gui_workspace)
 
 if(APPLE AND LOG_VIEWER_MOLTENVK_LIBRARY AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
+  execute_process(
+    COMMAND xcrun clang -print-resource-dir
+    OUTPUT_VARIABLE clang_resource_dir
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    RESULT_VARIABLE clang_result
+  )
+  set(clang_runtime "${clang_resource_dir}/lib/darwin/libclang_rt.osx.a")
+  if(NOT clang_result EQUAL 0 OR NOT EXISTS "${clang_runtime}")
+    message(FATAL_ERROR "Could not find Clang's macOS runtime for Raven and MoltenVK")
+  endif()
+  target_link_libraries(raven PRIVATE "${clang_runtime}")
   target_link_options(log-viewer-gui PRIVATE -static-libgcc)
   target_link_options(gui-test PRIVATE -static-libgcc)
 endif()
