@@ -43,7 +43,7 @@ void gui_release_chosen_inputs(Options *options) {
 
 static bool append_input(Chooser *chooser, InputSpec spec, const char *label) {
   Options *chosen = &chooser->chosen;
-  if (chosen->input_count >= INT_MAX) return false;
+  if (chosen->input_count >= INT_MAX || chosen->input_count >= SIZE_MAX / sizeof(*chosen->inputs)) return false;
 
   InputSpec copy = {
     .kind = spec.kind,
@@ -58,7 +58,7 @@ static bool append_input(Chooser *chooser, InputSpec spec, const char *label) {
     return false;
   }
 
-  InputSpec *inputs = reallocarray(chosen->inputs, chosen->input_count + 1, sizeof(*inputs));
+  InputSpec *inputs = realloc(chosen->inputs, (chosen->input_count + 1) * sizeof(*inputs));
   if (!inputs) {
     free_input(&copy);
     return false;

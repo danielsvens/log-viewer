@@ -1,0 +1,40 @@
+--- a/src/render/vulkan/vk_loader.c
++++ b/src/render/vulkan/vk_loader.c
+@@ -67,7 +67,17 @@
+ 		memcpy(&(target), &rvn_vk_pointer_, sizeof(void*)); \
+ 	} while (0)
+ 
++#if defined(LOG_VIEWER_STATIC_MOLTENVK)
++extern VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const char* name);
++#endif
++
+ int rvn_vk_load_library(void) {
++	int complete = R_TRUE;
++	if (rvn_vk.GetInstanceProcAddr) return R_TRUE;
++	memset(&rvn_vk, 0, sizeof(rvn_vk));
++#if defined(LOG_VIEWER_STATIC_MOLTENVK)
++	rvn_vk.GetInstanceProcAddr = vkGetInstanceProcAddr;
++#else
+ 	static const char* const names[] = {
+ #if defined(_WIN32)
+ 		"vulkan-1.dll"
+@@ -85,11 +95,6 @@
+ #endif
+ 	};
+ 	size_t i;
+-	int complete = R_TRUE;
+-
+-	/* may already be open: raven_vulkan.h can be queried before Rinit */
+-	if (g_vk_library) return R_TRUE;
+-	memset(&rvn_vk, 0, sizeof(rvn_vk));
+ 	/* a library named by the environment first (an application that carries its own) */
+ 	{
+ 		const char* explicit_library = getenv("RAVEN_VULKAN_LIBRARY");
+@@ -120,6 +125,7 @@
+ 	}
+ 
+ 	RVN_VK_ASSIGN(rvn_vk.GetInstanceProcAddr, rvn_vk_library_symbol(g_vk_library, "vkGetInstanceProcAddr"));
++#endif
+ 	if (!rvn_vk.GetInstanceProcAddr) {
+ 		rvn_error(R_ERROR_BACKEND, R_SEVERITY_ERROR, "Vulkan: vkGetInstanceProcAddr is missing from the Vulkan library");
+ 		rvn_vk_unload_library();

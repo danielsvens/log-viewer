@@ -1,6 +1,6 @@
 # log-viewer
 
-A C23 terminal log explorer for browsing and following text logs. Open multiple
+A C23 log viewer with terminal and graphical interfaces. Open multiple
 files or a directory, search their history, and inspect JSON records in a
 scrollable detail view.
 
@@ -12,23 +12,27 @@ scrollable detail view.
 
 ## Native GUI
 
-The GUI uses Raven and Vulkan. Build it with CMake and a C23 compiler. The first
-build fetches Raven.
+Download the `log-viewer-gui` archive for your platform from
+[GitHub Releases](https://github.com/danielsvens/log-viewer/releases). Extract it
+and run `log-viewer-gui` from the extracted directory.
 
 ```sh
-make gui
-build/gui/log-viewer-gui logs/ --filter '~error|warn'
+./log-viewer-gui
+./log-viewer-gui logs/ --filter '~error|warn'
 ```
 
-Launch without arguments to choose files, directories, Docker containers, or
-Kubernetes targets. The GUI accepts the terminal viewer's input options,
-including piped standard input.
+Start the GUI without log inputs to choose files, directories, Docker containers,
+or Kubernetes targets. The GUI accepts the terminal viewer's input options,
+including piped standard input. On Linux, it needs a Vulkan driver, the X11
+client library (`libX11`), and a Wayland or X11 session. The macOS release includes
+MoltenVK.
 
 Each tab keeps its query, log levels, source, selection, and follow setting.
 Double-click a row or press Enter to inspect the full record. Press F1 for help.
 
-Run `make gui-test` to build and run the GUI tests without a display. Then run
-the benchmark on a generated log file.
+`make gui` builds the graphical executable at `build/gui/log-viewer-gui`. The first
+build fetches Raven. Run `make gui-test` to build and run the GUI tests without
+a display. You can also benchmark a generated log file.
 
 ```sh
 python3 benchmarks/generate.py /tmp/gui-bench.log --lines 2000000
@@ -345,5 +349,5 @@ must not depend on each other. The application owns the search session and signa
 handlers; the TUI borrows that session and observes the application's cancellation
 flag while owning its own terminal lifecycle.
 
-Use `make gui` to build the Raven executable. The default target builds the
-terminal executable.
+Use `make gui` to build the graphical executable. The default Make target builds
+the terminal executable.
