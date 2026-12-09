@@ -19,12 +19,12 @@ struct SavedQueries {
   void (*changed)(void *);
   void *context;
   Rid window, filter, library, chips, new_button;
-  Rid dialog, name, expression, error, return_focus;
+  Rid dialog, name, expression, error, save_button, return_focus;
   Rid menu, menu_anchor, menu_items[MENU_COUNT - 1];
   uint64_t editing, menu_id, pending_edit;
   Rid pending_anchor;
   size_t rendered;
-  bool edited_active, limit_reached;
+  bool edited_active, edit_conflict, limit_reached;
 };
 
 static Rid child(Rid parent, RWidgetType type) { return Rwidget_add_child(parent, Rwidget_create(type)); }
@@ -88,7 +88,7 @@ static void close_dialog(Rid content, int result, void *context) {
   SavedQueries *saved = context;
   saved->dialog = R_INVALID_ID;
   Rwidget_destroy(content);
-  if (Rwidget_is_valid(saved->return_focus)) Rwidget_focus(saved->return_focus);
+  Rwidget_focus(Rwidget_is_valid(saved->return_focus) ? saved->return_focus : saved->new_button);
   if (!result) return;
 
   saved_queries_refresh(saved);
@@ -100,21 +100,42 @@ static void cancel(Rid widget, void *context) {
   Rdialog_close(widget, 0);
 }
 
+static bool active_plan_changed(SavedQueries *saved, const SavedQueryPlan *previous) {
+  SavedQueryPlan current;
+  saved_queries_plan(saved, tabs_active(saved->tabs), &current);
+  if (current.count != previous->count) return true;
+  for (size_t i = 0; i < current.count; i++) {
+    if (current.selections[i].id != previous->selections[i].id || current.selections[i].revision != previous->selections[i].revision) return true;
+  }
+  return false;
+}
+
 static void save(Rid widget, void *context) {
   (void)widget;
   SavedQueries *saved = context;
+  if (saved->edit_conflict) return;
+
+  SavedQueryPlan previous;
+  saved_queries_plan(saved, tabs_active(saved->tabs), &previous);
   char error[160];
-  if (!saved_query_store_save(
-          &saved->store, saved->editing, Rtext_input_get_text(saved->name), Rtext_input_get_text(saved->expression), error, sizeof(error)
-      )) {
-    Rlabel_set_text(saved->error, error);
-    Rwidget_set_visibility(saved->error, R_VISIBLE);
-    Rwidget_focus(saved->expression);
+  SavedQuerySaveResult result =
+      saved_query_store_save(&saved->store, saved->editing, Rtext_input_get_text(saved->name), Rtext_input_get_text(saved->expression), error, sizeof(error));
+  if (result == SAVED_QUERY_SAVED) {
+    saved->edited_active = active_plan_changed(saved, &previous);
+    Rdialog_close(saved->dialog, 1);
     return;
   }
 
-  saved->edited_active = selected_mode(tabs_active(saved->tabs), saved->editing) != QUERY_INACTIVE;
-  Rdialog_close(saved->dialog, 1);
+  if (result == SAVED_QUERY_CONFLICT) {
+    saved->edit_conflict = true;
+    Rwidget_set_enabled(saved->save_button, R_FALSE);
+    saved_queries_refresh(saved);
+    if (active_plan_changed(saved, &previous)) saved->changed(saved->context);
+  }
+
+  Rlabel_set_text(saved->error, error);
+  Rwidget_set_visibility(saved->error, R_VISIBLE);
+  Rwidget_focus(saved->expression);
 }
 
 static void submit(Rid widget, const char *text, void *context) {
@@ -125,6 +146,7 @@ static void submit(Rid widget, const char *text, void *context) {
 static void open_dialog(SavedQueries *saved, uint64_t id, Rid anchor) {
   const SavedQuery *item = find_query(saved, id);
   saved->editing = id;
+  saved->edit_conflict = false;
   saved->return_focus = anchor;
   saved->dialog = Rwidget_create(R_WIDGET_VBOX);
   Rwidget_set_size(saved->dialog, 430, -1);
@@ -151,7 +173,7 @@ static void open_dialog(SavedQueries *saved, uint64_t id, Rid anchor) {
   Rslot_set_halign(actions, R_HALIGN_RIGHT);
   Rpanel_set_spacing(actions, GUI_SPACE_CONTROL);
   button(actions, "Cancel", cancel, saved);
-  button(actions, "Save", save, saved);
+  saved->save_button = button(actions, "Save", save, saved);
   Rdialog_open(saved->window, saved->dialog, close_dialog, saved);
   Rwidget_focus(saved->name);
 }
@@ -260,6 +282,7 @@ static QueryButton *bind_button(SavedQueries *saved, Rid widget, uint64_t id) {
 
   *state = (QueryButton){ saved, id };
   Rwidget_set_destroy_callback(widget, free_button, state);
+  Rwidget_set_user_handle(widget, state);
   return state;
 }
 
@@ -278,7 +301,18 @@ void saved_queries_refresh(SavedQueries *saved) {
   if (!saved) return;
   GuiTab *tab = tabs_active(saved->tabs);
 
-  if (saved->store.count && !saved->rendered && Rwidget_get_child_count(saved->library)) Rwidget_destroy(Rwidget_get_child(saved->library, 0));
+  size_t retained = 0;
+  while (retained < saved->rendered && retained < saved->store.count) {
+    Rid row = Rwidget_get_child(saved->library, (int)retained);
+    QueryButton *state = Rwidget_get_user_handle(row);
+    if (state->id != saved->store.items[retained].id) break;
+    retained++;
+  }
+
+  if (saved->store.count || saved->rendered)
+    while (Rwidget_get_child_count(saved->library) > (int)retained) Rwidget_destroy(Rwidget_get_child(saved->library, (int)retained));
+  saved->rendered = retained;
+  if (!saved->store.count && !Rwidget_get_child_count(saved->library)) Rwidget_add_child(saved->library, Rlabel_create("No saved queries"));
 
   while (saved->rendered < saved->store.count) {
     const SavedQuery *item = &saved->store.items[saved->rendered];

@@ -273,6 +273,90 @@ static void test_saved_queries(Gui *gui) {
   saved_query_store_destroy(&store);
 }
 
+static void test_saved_query_writers(void) {
+  char config[] = "/tmp/gui-queries-writers-XXXXXX";
+  assert(mkdtemp(config) && !setenv("XDG_CONFIG_HOME", config, 1));
+  SavedQueryStore first = { 0 }, second = { 0 }, fresh = { 0 };
+  char error[160];
+  saved_query_store_load(&first);
+  saved_query_store_load(&second);
+  assert(saved_query_store_save(&first, 0, "Failure", "error", error, sizeof(error)) == SAVED_QUERY_SAVED);
+  assert(saved_query_store_save(&second, 0, "Routine access", "access", error, sizeof(error)) == SAVED_QUERY_SAVED);
+  saved_query_store_load(&fresh);
+  if (fresh.count != 2) fprintf(stderr, "Both saves succeeded, but reload found %zu entries instead of 2\n", fresh.count);
+  assert(fresh.count == 2);
+  assert(!strcmp(fresh.items[0].name, "Failure") && !strcmp(fresh.items[1].name, "Routine access"));
+  uint64_t failure_id = fresh.items[0].id, access_id = fresh.items[1].id;
+  assert(failure_id != access_id);
+
+  uint64_t revision = first.items[0].revision;
+  assert(saved_query_store_save(&second, failure_id, "Failure", "timeout", error, sizeof(error)) == SAVED_QUERY_SAVED);
+  assert(saved_query_store_save(&fresh, access_id, "Routine access", "request", error, sizeof(error)) == SAVED_QUERY_SAVED);
+  assert(fresh.items[0].revision > revision && !strcmp(fresh.items[0].expression, "timeout"));
+  assert(saved_query_store_save(&first, failure_id, "Failure", "stale", error, sizeof(error)) == SAVED_QUERY_CONFLICT);
+  assert(strstr(error, "cancel and reopen Edit"));
+  assert(first.count == 2 && first.items[0].revision > revision && !strcmp(first.items[0].expression, "timeout"));
+  assert(!strcmp(first.items[1].expression, "request"));
+
+  saved_query_store_destroy(&fresh);
+  saved_query_store_load(&fresh);
+  assert(fresh.count == 2 && fresh.items[0].id == failure_id && fresh.items[1].id == access_id);
+  assert(!strcmp(fresh.items[0].expression, "timeout") && !strcmp(fresh.items[1].expression, "request"));
+  assert(saved_query_store_save(&first, failure_id, "Failure", "reopened", error, sizeof(error)) == SAVED_QUERY_SAVED);
+  assert(!strcmp(first.items[0].expression, "reopened") && !strcmp(first.items[1].expression, "request"));
+
+  saved_query_store_destroy(&fresh);
+  saved_query_store_destroy(&second);
+  saved_query_store_destroy(&first);
+
+  char stored[128], lock[128], directory[128];
+  snprintf(stored, sizeof(stored), "%s/log-viewer/saved-queries", config);
+  snprintf(lock, sizeof(lock), "%s/log-viewer/saved-queries.lock", config);
+  snprintf(directory, sizeof(directory), "%s/log-viewer", config);
+  assert(!unlink(stored) && !unlink(lock) && !rmdir(directory) && !rmdir(config));
+  puts("Saved Query concurrent writer, stale edit, and recovery checks passed");
+}
+
+static void open_failure_editor(Gui *gui) {
+  click(gui, named(gui, "Actions for Failure"));
+  key(gui, R_KEY_UP, 0);
+  key(gui, R_KEY_ENTER, 0);
+  frame(gui);
+  assert(Rwindow_has_dialog(gui->window));
+  key(gui, R_KEY_TAB, 0);
+}
+
+static void test_saved_query_conflict(Gui *gui) {
+  click(gui, gui->sidebar_button);
+  frame(gui);
+  open_failure_editor(gui);
+  Rid expression = Rwindow_get_focused_widget(gui->window);
+  Rtext_input_set_text(expression, "stale catalog");
+
+  SavedQueryStore writer = { 0 };
+  char error[160];
+  saved_query_store_load(&writer);
+  assert(writer.count == 2);
+  assert(saved_query_store_save(&writer, writer.items[0].id, "Failure", "json | http.status == 502", error, sizeof(error)) == SAVED_QUERY_SAVED);
+  saved_query_store_destroy(&writer);
+
+  key(gui, R_KEY_ENTER, 0);
+  assert(Rwindow_has_dialog(gui->window) && Rwindow_get_focused_widget(gui->window) == expression);
+  assert(!strcmp(Rtext_input_get_text(expression), "stale catalog"));
+  await_count(gui, 0);
+  key(gui, R_KEY_ENTER, 0);
+  assert(Rwindow_has_dialog(gui->window));
+  key(gui, R_KEY_ESCAPE, 0);
+  assert(!Rwindow_has_dialog(gui->window));
+  open_failure_editor(gui);
+  expression = Rwindow_get_focused_widget(gui->window);
+  assert(!strcmp(Rtext_input_get_text(expression), "json | http.status == 502"));
+  Rtext_input_set_text(expression, "json | http.status == 200");
+  key(gui, R_KEY_ENTER, 0);
+  assert(!Rwindow_has_dialog(gui->window));
+  await_count(gui, 1);
+}
+
 static void run_saved_query_test(void) {
   char config[] = "/tmp/gui-queries-config-XXXXXX", path[] = "/tmp/gui-queries-log-XXXXXX";
   assert(mkdtemp(config) && !setenv("XDG_CONFIG_HOME", config, 1));
@@ -293,9 +377,10 @@ static void run_saved_query_test(void) {
   workspace_present_sources(&gui, 1, path);
   await_count(&gui, 4);
   test_saved_queries(&gui);
+  test_saved_query_conflict(&gui);
   close_workspace(&gui, search);
 
-  char stored[128], directory[128];
+  char stored[128], lock[128], directory[128];
   snprintf(stored, sizeof(stored), "%s/log-viewer/saved-queries", config);
   snprintf(directory, sizeof(directory), "%s/log-viewer", config);
   append(stored, "3 3 2\nBad~[\n4 4 7\nGoodcatalog\n");
@@ -303,7 +388,8 @@ static void run_saved_query_test(void) {
   saved_query_store_load(&restored);
   assert(restored.count == 3 && restored.items[2].id == 4 && !strcmp(restored.items[2].expression, "catalog"));
   saved_query_store_destroy(&restored);
-  assert(!unlink(path) && !unlink(stored) && !rmdir(directory) && !rmdir(config));
+  snprintf(lock, sizeof(lock), "%s/log-viewer/saved-queries.lock", config);
+  assert(!unlink(path) && !unlink(stored) && !unlink(lock) && !rmdir(directory) && !rmdir(config));
   puts("Saved Query modal, keyboard, per-tab draft, filter composition, and persistence checks passed");
 }
 
@@ -645,6 +731,7 @@ int main(int argc, char **argv) {
   if (argc == 1) {
     test_interaction();
     assert(Rinit_ex(&desc));
+    test_saved_query_writers();
     run_saved_query_test();
   } else if (argc == 4 && !strcmp(argv[1], "--benchmark") && atoi(argv[3]) > 1234) benchmark(argv[2], atoi(argv[3]));
   else if (argc == 4 && !strcmp(argv[1], "--benchmark-saved") && atoi(argv[3]) == 1000000) benchmark_saved(argv[2], atoi(argv[3]));

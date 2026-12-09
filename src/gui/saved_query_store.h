@@ -16,4 +16,8 @@ typedef struct {
 
 void saved_query_store_load(SavedQueryStore *store);
 void saved_query_store_destroy(SavedQueryStore *store);
-bool saved_query_store_save(SavedQueryStore *store, uint64_t id, const char *name, const char *expression, char *error, size_t error_size);
+
+typedef enum { SAVED_QUERY_ERROR, SAVED_QUERY_SAVED, SAVED_QUERY_CONFLICT } SavedQuerySaveResult;
+
+/* A conflict reloads the store. Start a new edit from that snapshot before retrying. */
+SavedQuerySaveResult saved_query_store_save(SavedQueryStore *store, uint64_t id, const char *name, const char *expression, char *error, size_t error_size);

@@ -2,10 +2,12 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -65,7 +67,9 @@ static bool validate(const char *name, const char *expression, char *error, size
   Query query = { 0 };
   bool valid = query_compile(&query, expression);
   if (!valid) snprintf(error, size, "%s", query.error);
+  bool allocation_failed = query.allocation_failed;
   query_destroy(&query);
+  errno = allocation_failed ? ENOMEM : 0;
   return valid;
 }
 
@@ -75,13 +79,11 @@ static size_t index_of(const SavedQueryStore *store, uint64_t id) {
   return index;
 }
 
-void saved_query_store_load(SavedQueryStore *store) {
-  char *path = config_path(false);
-  if (!path) return;
+static bool read_store(const char *path, SavedQueryStore *store) {
   FILE *file = fopen(path, "rb");
-  free(path);
-  if (!file) return;
+  if (!file) return errno == ENOENT;
 
+  int failure = EINVAL;
   char header[128], error[160];
   if (!fgets(header, sizeof(header), file) || strcmp(header, "log-viewer saved queries 1\n")) goto done;
 
@@ -92,29 +94,41 @@ void saved_query_store_load(SavedQueryStore *store) {
     errno = 0;
     if (!isdigit((unsigned char)*header) || sscanf(header, "%" SCNu64 " %zu %zu%n", &item.id, &name_length, &length, &consumed) != 3 || errno == ERANGE ||
         strcmp(header + consumed, "\n") || name_length >= sizeof(item.name) || length >= sizeof(item.expression))
-      break;
-    if (fread(item.name, 1, name_length, file) != name_length || fread(item.expression, 1, length, file) != length || fgetc(file) != '\n') break;
-    if (!item.id || index_of(store, item.id) != store->count || strlen(item.name) != name_length || strlen(item.expression) != length ||
-        !validate(item.name, item.expression, error, sizeof(error)))
-      continue;
+      goto done;
+    if (fread(item.name, 1, name_length, file) != name_length || fread(item.expression, 1, length, file) != length || fgetc(file) != '\n') goto done;
+    if (!item.id || index_of(store, item.id) != store->count || strlen(item.name) != name_length || strlen(item.expression) != length) continue;
+    if (!validate(item.name, item.expression, error, sizeof(error))) {
+      if (errno != ENOMEM) continue;
+      failure = ENOMEM;
+      goto done;
+    }
 
     SavedQuery *items = realloc(store->items, (store->count + 1) * sizeof(*items));
-    if (!items) break;
+    if (!items) {
+      failure = ENOMEM;
+      goto done;
+    }
     store->items = items;
     store->items[store->count++] = item;
   }
+  failure = ferror(file) ? EIO : 0;
 
 done:
-  fclose(file);
+  if (fclose(file) && !failure) failure = errno;
+  errno = failure;
+  return !failure;
 }
 
-static bool write_store(const SavedQueryStore *store, size_t index, const SavedQuery *updated) {
-  char *path = config_path(true), *temporary;
-  if (!path) return false;
-  if (asprintf(&temporary, "%s.XXXXXX", path) < 0) {
-    free(path);
-    return false;
-  }
+void saved_query_store_load(SavedQueryStore *store) {
+  char *path = config_path(false);
+  if (!path) return;
+  read_store(path, store);
+  free(path);
+}
+
+static bool write_store(const char *path, const SavedQueryStore *store) {
+  char *temporary;
+  if (asprintf(&temporary, "%s.XXXXXX", path) < 0) return false;
 
   int fd = mkstemp(temporary);
   bool ok = false;
@@ -122,9 +136,8 @@ static bool write_store(const SavedQueryStore *store, size_t index, const SavedQ
     FILE *file = fdopen(fd, "wb");
     if (file) {
       ok = fputs("log-viewer saved queries 1\n", file) >= 0;
-      size_t count = store->count + (index == store->count);
-      for (size_t i = 0; i < count && ok; i++) {
-        const SavedQuery *item = i == index ? updated : &store->items[i];
+      for (size_t i = 0; i < store->count && ok; i++) {
+        const SavedQuery *item = &store->items[i];
         ok = fprintf(file, "%" PRIu64 " %zu %zu\n%s%s\n", item->id, strlen(item->name), strlen(item->expression), item->name, item->expression) >= 0;
       }
       if (ok) ok = fflush(file) == 0 && fsync(fd) == 0;
@@ -139,45 +152,106 @@ static bool write_store(const SavedQueryStore *store, size_t index, const SavedQ
   }
 
   free(temporary);
-  free(path);
   return ok;
 }
 
-bool saved_query_store_save(SavedQueryStore *store, uint64_t id, const char *name, const char *expression, char *error, size_t error_size) {
-  if (!validate(name, expression, error, error_size)) return false;
+static int lock_store(const char *path) {
+  /* Lock a stable inode. The data file is replaced on every successful save. */
+  char *lock;
+  if (asprintf(&lock, "%s.lock", path) < 0) return -1;
 
-  size_t index = index_of(store, id);
+  int fd = open(lock, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+  free(lock);
+  if (fd < 0) return -1;
+
+  int result;
+  do {
+    result = flock(fd, LOCK_EX);
+  } while (result < 0 && errno == EINTR);
+
+  if (result == 0) return fd;
+  int failure = errno;
+  close(fd);
+  errno = failure;
+  return -1;
+}
+
+static bool same_definition(const SavedQuery *a, const SavedQuery *b) { return !strcmp(a->name, b->name) && !strcmp(a->expression, b->expression); }
+
+static bool reconcile_revisions(SavedQueryStore *fresh, const SavedQueryStore *previous) {
+  for (size_t i = 0; i < fresh->count; i++) {
+    SavedQuery *item = &fresh->items[i];
+    size_t index = index_of(previous, item->id);
+    if (index == previous->count) continue;
+
+    const SavedQuery *old = &previous->items[index];
+    item->revision = old->revision;
+    if (same_definition(item, old)) continue;
+    if (item->revision == UINT64_MAX) {
+      errno = EOVERFLOW;
+      return false;
+    }
+    item->revision++;
+  }
+  return true;
+}
+
+static SavedQuerySaveResult save_locked(const char *path, SavedQueryStore *fresh, const SavedQueryStore *previous, SavedQuery *updated) {
+  if (!read_store(path, fresh) || !reconcile_revisions(fresh, previous)) return SAVED_QUERY_ERROR;
+
+  size_t index = index_of(fresh, updated->id);
+  if (updated->id) {
+    size_t expected = index_of(previous, updated->id);
+    if (expected == previous->count || index == fresh->count || !same_definition(&fresh->items[index], &previous->items[expected])) return SAVED_QUERY_CONFLICT;
+    if (fresh->items[index].revision == UINT64_MAX) {
+      errno = EOVERFLOW;
+      return SAVED_QUERY_ERROR;
+    }
+    updated->revision = fresh->items[index].revision + 1;
+  } else {
+    for (size_t i = 0; i < fresh->count; i++)
+      if (fresh->items[i].id > updated->id) updated->id = fresh->items[i].id;
+    if (updated->id == UINT64_MAX) {
+      errno = EOVERFLOW;
+      return SAVED_QUERY_ERROR;
+    }
+    updated->id++;
+    SavedQuery *items = realloc(fresh->items, (fresh->count + 1) * sizeof(*items));
+    if (!items) return SAVED_QUERY_ERROR;
+    fresh->items = items;
+    fresh->count++;
+  }
+
+  fresh->items[index] = *updated;
+  return write_store(path, fresh) ? SAVED_QUERY_SAVED : SAVED_QUERY_ERROR;
+}
+
+SavedQuerySaveResult saved_query_store_save(SavedQueryStore *store, uint64_t id, const char *name, const char *expression, char *error, size_t error_size) {
+  if (!validate(name, expression, error, error_size)) return SAVED_QUERY_ERROR;
+
   SavedQuery updated = { .id = id, .revision = 1 };
   snprintf(updated.name, sizeof(updated.name), "%s", name);
   snprintf(updated.expression, sizeof(updated.expression), "%s", expression);
 
-  if (id) {
-    if (index == store->count || store->items[index].revision == UINT64_MAX) {
-      snprintf(error, error_size, "Unable to update this saved query");
-      return false;
-    }
-    updated.revision = store->items[index].revision + 1;
-  } else {
-    for (size_t i = 0; i < store->count; i++)
-      if (store->items[i].id > updated.id) updated.id = store->items[i].id;
-    if (updated.id == UINT64_MAX) {
-      snprintf(error, error_size, "No available saved query IDs");
-      return false;
-    }
-    updated.id++;
-    SavedQuery *items = realloc(store->items, (store->count + 1) * sizeof(*items));
-    if (!items) goto failure;
-    store->items = items;
+  SavedQueryStore fresh = { 0 };
+  char *path = config_path(true);
+  int lock = path ? lock_store(path) : -1;
+  SavedQuerySaveResult result = lock >= 0 ? save_locked(path, &fresh, store, &updated) : SAVED_QUERY_ERROR;
+  int failure = errno;
+  if (lock >= 0) close(lock);
+  free(path);
+
+  if (result == SAVED_QUERY_ERROR) {
+    saved_query_store_destroy(&fresh);
+    snprintf(error, error_size, "Unable to save query: %s", strerror(failure));
+    return result;
   }
 
-  if (!write_store(store, index, &updated)) goto failure;
-  store->items[index] = updated;
-  if (!id) store->count++;
-  return true;
-
-failure:
-  snprintf(error, error_size, "Unable to save query: %s", strerror(errno));
-  return false;
+  saved_query_store_destroy(store);
+  *store = fresh;
+  if (result == SAVED_QUERY_CONFLICT)
+    snprintf(error, error_size, "This query changed in another window. Copy your draft if needed, then cancel and reopen Edit to use the latest version.");
+  return result;
 }
 
 void saved_query_store_destroy(SavedQueryStore *store) {
