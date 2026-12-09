@@ -27,6 +27,7 @@ struct Viewport {
   size_t scope, retry_scope, detail_row, start, cached_start, cached_count, horizontal;
   uint64_t generation, request, detail_ticket;
   char expression[QUERY_CAPACITY];
+  SavedQueryPlan plan;
   LogLevelMask levels;
   Preview *cache;
   SearchStatus status;
@@ -141,7 +142,13 @@ static void *read_viewport(void *context) {
     LogLevelMask levels = view->levels;
     SearchStatus previous = view->status;
     char expression[QUERY_CAPACITY];
-    if (configure) memcpy(expression, view->expression, sizeof(expression));
+    SavedQueryPlan plan;
+    if (configure) {
+      memcpy(expression, view->expression, sizeof(expression));
+      plan.count = view->plan.count;
+      memcpy(plan.selections, view->plan.selections, plan.count * sizeof(*plan.selections));
+      memcpy(plan.expressions, view->plan.expressions, plan.count * sizeof(*plan.expressions));
+    }
 
     view->configure = view->reconnect = view->inspect = false;
     pthread_mutex_unlock(&view->lock);
@@ -150,7 +157,7 @@ static void *read_viewport(void *context) {
       search_select_source(view->search, retry_scope);
       search_reconnect(view->search);
     }
-    if (configure) search_configure(view->search, expression, scope, levels);
+    if (configure) search_configure_plan(view->search, expression, scope, levels, &plan);
 
     ExplorerSnapshot *snapshot = poll_sources(view->search, &sources);
     SearchStatus status = search_status(view->search);
@@ -246,9 +253,12 @@ void viewport_destroy(Viewport *view) {
   free(view);
 }
 
-void viewport_configure(Viewport *view, const char *expression, LogLevelMask levels, size_t scope) {
+void viewport_configure(Viewport *view, const char *expression, LogLevelMask levels, size_t scope, const SavedQueryPlan *plan) {
   pthread_mutex_lock(&view->lock);
   snprintf(view->expression, sizeof(view->expression), "%s", expression);
+  view->plan.count = plan->count;
+  memcpy(view->plan.selections, plan->selections, plan->count * sizeof(*plan->selections));
+  memcpy(view->plan.expressions, plan->expressions, plan->count * sizeof(*plan->expressions));
   view->levels = levels;
   view->scope = scope;
   view->generation++;

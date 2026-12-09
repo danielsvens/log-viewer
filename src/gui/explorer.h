@@ -15,7 +15,6 @@ typedef void (*ExplorerCallback)(ExplorerAction action, size_t scope, void *cont
 
 /* UI thread only. Raven owns the widgets. Destroy the explorer after Rshutdown(). */
 Explorer *explorer_create(Rid workspace, ExplorerCallback callback, void *context);
-void explorer_toggle(Explorer *explorer);
 void explorer_focus(Explorer *explorer);
 void explorer_set_scope(Explorer *explorer, size_t scope);
 /* Borrows the snapshot for this call. */

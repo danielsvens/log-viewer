@@ -159,6 +159,7 @@ static int start_workspace(const Options *options) {
   tabs_destroy(gui.tabs);
   Rshutdown();
   explorer_destroy(gui.explorer);
+  saved_queries_destroy(gui.saved);
   return built ? 0 : 1;
 }
 

@@ -2,6 +2,7 @@
 #undef NDEBUG
 #endif
 #include "workspace.h"
+#include "saved_query_store.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -79,6 +80,7 @@ static void close_workspace(Gui *gui, Search *search) {
   explorer_snapshot_destroy(gui->sources);
   Rshutdown();
   explorer_destroy(gui->explorer);
+  saved_queries_destroy(gui->saved);
   search_close(search);
 }
 
@@ -140,6 +142,171 @@ static void click(Gui *gui, Rid widget) {
   click_at(gui, x + width / 2, y + height / 2);
 }
 
+static Rid find_control(Rid widget, const char *name) {
+  if (!strcmp(Rwidget_get_accessible_name(widget), name)) return widget;
+  for (int i = 0; i < Rwidget_get_child_count(widget); i++) {
+    Rid match = find_control(Rwidget_get_child(widget, i), name);
+    if (match != R_INVALID_ID) return match;
+  }
+  return R_INVALID_ID;
+}
+
+static Rid named(Gui *gui, const char *name) {
+  Rid result = find_control(Rwindow_get_content(gui->window), name);
+  assert(result != R_INVALID_ID);
+  return result;
+}
+
+static void create_saved(Gui *gui, Rid button, const char *name, const char *expression) {
+  click(gui, button);
+  assert(Rwindow_has_dialog(gui->window));
+  Rwindow_inject_text(gui->window, name);
+  key(gui, R_KEY_TAB, 0);
+  Rwindow_inject_text(gui->window, expression);
+  key(gui, R_KEY_ENTER, 0);
+  assert(!Rwindow_has_dialog(gui->window));
+  assert(Rwindow_get_focused_widget(gui->window) == button);
+  frame(gui);
+}
+
+static void test_saved_queries(Gui *gui) {
+  const char *failure = "json | (http.status >= 500 AND http.status < 600) OR event == \"panic\"";
+  const char *routine = "json | event == \"access\" AND http.status >= 200 AND http.status < 400";
+  frame(gui);
+  float x, y, width, upper, lower;
+  Rwidget_get_rect(gui->sidebar, &x, &y, &width, nullptr);
+  Rid sources = Rwidget_get_child(gui->sidebar, 0), library = Rwidget_get_child(gui->sidebar, 1);
+  Rwidget_get_rect(sources, nullptr, nullptr, nullptr, &upper);
+  Rwidget_get_rect(library, nullptr, nullptr, nullptr, &lower);
+  assert(upper >= lower - 1 && upper <= lower + 1);
+  Rwidget_focus(gui->sidebar);
+  key(gui, R_KEY_DOWN, 0);
+  frame(gui);
+  float adjusted;
+  Rwidget_get_rect(sources, nullptr, nullptr, nullptr, &adjusted);
+  assert(adjusted > upper + 10);
+  key(gui, R_KEY_UP, 0);
+
+  Rwindow_inject_mouse_move(gui->window, x + width + 1, y + 100);
+  Rwindow_inject_mouse_button(gui->window, R_MOUSE_LEFT, R_TRUE);
+  Rwindow_inject_mouse_move(gui->window, x + 80, y + 100);
+  Rwindow_inject_mouse_button(gui->window, R_MOUSE_LEFT, R_FALSE);
+  Rwindow_set_size(gui->window, 720, 480);
+  frame(gui);
+  Rid new = named(gui, "New query"), reconnect = named(gui, "Reconnect");
+  for (int i = 0; i < 2; i++) {
+    float x, y, w, h, sidebar_x, sidebar_width;
+    Rwidget_get_rect(i ? new : reconnect, &x, &y, &w, &h);
+    Rwidget_get_rect(gui->sidebar, &sidebar_x, nullptr, &sidebar_width, nullptr);
+    assert(x >= sidebar_x && x + w <= sidebar_x + sidebar_width && y + h <= 480 && w > 50 && h > 20);
+  }
+  click(gui, reconnect);
+  await_count(gui, 4);
+  click(gui, new);
+  assert(Rwindow_has_dialog(gui->window));
+  key(gui, R_KEY_ESCAPE, 0);
+  assert(!Rwindow_has_dialog(gui->window) && Rwindow_get_focused_widget(gui->window) == new);
+  create_saved(gui, new, "Failure", failure);
+  create_saved(gui, new, "Routine access", routine);
+  await_count(gui, 4);
+
+  Rwidget_focus(gui->input);
+  Rwindow_inject_text(gui->window, "checkout");
+  click(gui, named(gui, "Failure"));
+  await_count(gui, 2);
+  click(gui, named(gui, "Actions for Routine access"));
+  key(gui, R_KEY_DOWN, 0);
+  key(gui, R_KEY_ENTER, 0);
+  await_count(gui, 2);
+  assert(!*tabs_active(gui->tabs)->query && !strcmp(Rtext_input_get_text(gui->input), "checkout"));
+
+  tabs_new(gui->tabs);
+  await_count(gui, 4);
+  Rwindow_inject_text(gui->window, "catalog");
+  click(gui, named(gui, "Failure"));
+  await_count(gui, 2);
+  assert(!*tabs_active(gui->tabs)->query && !strcmp(tabs_active(gui->tabs)->draft, "catalog"));
+  tabs_cycle(gui->tabs, -1);
+  await_count(gui, 2);
+  assert(!strcmp(Rtext_input_get_text(gui->input), "checkout"));
+  key(gui, R_KEY_ENTER, 0);
+  await_count(gui, 1);
+
+  assert(tabs_active(gui->tabs)->selection_count == 2);
+  /* After a failed edit the old definition and results remain active. */
+  click(gui, named(gui, "Actions for Failure"));
+  key(gui, R_KEY_UP, 0);
+  key(gui, R_KEY_ENTER, 0);
+  frame(gui);
+  assert(Rwindow_has_dialog(gui->window));
+  key(gui, R_KEY_TAB, 0);
+  Rid expression = Rwindow_get_focused_widget(gui->window);
+  Rtext_input_set_text(expression, "json | status >");
+  key(gui, R_KEY_ENTER, 0);
+  assert(Rwindow_has_dialog(gui->window) && Rwindow_get_focused_widget(gui->window) == expression);
+  await_count(gui, 1);
+  Rtext_input_set_text(expression, "json | http.status == 200");
+  key(gui, R_KEY_ENTER, 0);
+  assert(!Rwindow_has_dialog(gui->window));
+  await_count(gui, 0);
+
+  click(gui, gui->sidebar_button);
+  frame(gui);
+  assert(!gui->sidebar_visible);
+  click(gui, named(gui, "Clear + Include Failure"));
+  await_count(gui, 1);
+  click(gui, named(gui, "Clear − Exclude Routine access"));
+  await_count(gui, 2);
+
+  tabs_cycle(gui->tabs, 1);
+  await_count(gui, 3);
+  assert(!strcmp(Rtext_input_get_text(gui->input), "catalog"));
+  key(gui, R_KEY_ENTER, 0);
+  await_count(gui, 1);
+
+  /* The second definition loaded from disk still excludes only normal access. */
+  SavedQueryStore store = { 0 };
+  saved_query_store_load(&store);
+  assert(store.count == 2 && store.items[0].id != store.items[1].id);
+  assert(!strcmp(store.items[0].expression, "json | http.status == 200"));
+  assert(!strcmp(store.items[1].expression, routine));
+  saved_query_store_destroy(&store);
+}
+
+static void run_saved_query_test(void) {
+  char config[] = "/tmp/gui-queries-config-XXXXXX", path[] = "/tmp/gui-queries-log-XXXXXX";
+  assert(mkdtemp(config) && !setenv("XDG_CONFIG_HOME", config, 1));
+  assert(close(mkstemp(path)) == 0);
+  append(
+      path,
+      "{\"level\":\"info\",\"message\":\"checkout normal\",\"event\":\"access\",\"http\":{\"status\":200}}\n"
+      "{\"level\":\"error\",\"message\":\"checkout fallback\",\"event\":\"access\",\"http\":{\"status\":502}}\n"
+      "{\"level\":\"error\",\"message\":\"payments panic\",\"event\":\"panic\",\"http\":{\"status\":200}}\n"
+      "{\"level\":\"info\",\"message\":\"catalog warm\",\"event\":\"warmup\",\"http\":{\"status\":200}}\n"
+  );
+
+  Search *search;
+  Gui gui = { 0 };
+  log_style_apply();
+  assert(search_open(&search, path, "", true) == SOURCE_OPENED);
+  open_workspace(&gui, search);
+  workspace_present_sources(&gui, 1, path);
+  await_count(&gui, 4);
+  test_saved_queries(&gui);
+  close_workspace(&gui, search);
+
+  char stored[128], directory[128];
+  snprintf(stored, sizeof(stored), "%s/log-viewer/saved-queries", config);
+  snprintf(directory, sizeof(directory), "%s/log-viewer", config);
+  append(stored, "3 3 2\nBad~[\n4 4 7\nGoodcatalog\n");
+  SavedQueryStore restored = { 0 };
+  saved_query_store_load(&restored);
+  assert(restored.count == 3 && restored.items[2].id == 4 && !strcmp(restored.items[2].expression, "catalog"));
+  saved_query_store_destroy(&restored);
+  assert(!unlink(path) && !unlink(stored) && !rmdir(directory) && !rmdir(config));
+  puts("Saved Query modal, keyboard, per-tab draft, filter composition, and persistence checks passed");
+}
+
 static void test_tab_strip(Gui *gui) {
   key(gui, R_KEY_X, 0);
   Rwindow_set_size(gui->window, 720, 480);
@@ -186,7 +353,7 @@ static void test_interaction(void) {
   assert(search_open_paths(&search, paths, 2, "", true) == SOURCE_OPENED);
   Gui gui = { 0 };
   open_workspace(&gui, search);
-  assert(Rtable_get_column_count(gui.table) == 3 && !gui.tree_visible);
+  assert(Rtable_get_column_count(gui.table) == 3 && gui.sidebar_visible);
   assert(Rwidget_get_visibility(gui.follow) == R_COLLAPSED);
   workspace_present_sources(&gui, 2, "2 sources");
   assert(Rwidget_get_visibility(gui.follow) == R_VISIBLE);
@@ -415,11 +582,72 @@ static void benchmark(const char *path, int rows) {
   close_workspace(&gui, search);
 }
 
+static SearchStatus await_partial_scan(Gui *gui, Search *search, int rows) {
+  double until = seconds() + 5;
+  SearchStatus status;
+  do {
+    frame(gui);
+    status = search_status(search);
+    assert(seconds() < until);
+  } while (!status.searching || !status.scanned || status.scanned >= (size_t)rows);
+  return status;
+}
+
+static void benchmark_saved(const char *path, int rows) {
+  Search *search;
+  Gui gui = { 0 };
+  assert(search_open(&search, path, "", true) == SOURCE_OPENED);
+  open_workspace(&gui, search);
+  workspace_present_sources(&gui, 1, path);
+  await_count(&gui, rows);
+  create_saved(&gui, named(&gui, "New query"), "HTTP records", "json | http.status >= 100 OR http.status == 0");
+  click(&gui, named(&gui, "HTTP records"));
+
+  SearchStatus status = await_partial_scan(&gui, search, rows);
+  printf("At tab switch: %zu / %d scanned, searching=%d\n", status.scanned, rows, status.searching);
+  tabs_new(gui.tabs);
+  await_count(&gui, rows);
+
+  tabs_cycle(gui.tabs, -1);
+  status = await_partial_scan(&gui, search, rows);
+  printf("Old definition in flight: %zu / %d scanned\n", status.scanned, rows);
+  click(&gui, named(&gui, "Actions for HTTP records"));
+  key(&gui, R_KEY_UP, 0);
+  key(&gui, R_KEY_ENTER, 0);
+  workspace_refresh(&gui);
+  assert(Rwindow_has_dialog(gui.window));
+  key(&gui, R_KEY_TAB, 0);
+  Rtext_input_set_text(Rwindow_get_focused_widget(gui.window), "json | http.status == 503");
+  status = search_status(search);
+  printf("At edit commit: %zu / %d scanned, searching=%d\n", status.scanned, rows, status.searching);
+  assert(status.searching && status.scanned < (size_t)rows);
+  key(&gui, R_KEY_ENTER, 0);
+  assert(!Rwindow_has_dialog(gui.window));
+
+  tabs_cycle(gui.tabs, 1);
+  await_count(&gui, rows);
+  double started = seconds();
+  tabs_cycle(gui.tabs, -1);
+  await_count(&gui, 1);
+  ViewportUpdate update = viewport_update(gui.view);
+  assert(update.status.count == (size_t)rows && update.status.scanned == (size_t)rows && !update.status.error);
+  explorer_snapshot_destroy(update.sources);
+  free(update.detail);
+
+  assert(!strcmp(Rtable_get_cell(gui.table, 0, COLUMN_RECORD), "1000000"));
+  printf("%d rows: edited saved query found record 1000000 in %.1f ms after switching back\n", rows, (seconds() - started) * 1000);
+  close_workspace(&gui, search);
+}
+
 int main(int argc, char **argv) {
   RInitDesc desc = { .backend = R_BACKEND_NULL, .headless = R_TRUE, .worker_threads = -1 };
   assert(Rinit_ex(&desc));
-  if (argc == 1) test_interaction();
-  else if (argc == 4 && !strcmp(argv[1], "--benchmark") && atoi(argv[3]) > 1234) benchmark(argv[2], atoi(argv[3]));
+  if (argc == 1) {
+    test_interaction();
+    assert(Rinit_ex(&desc));
+    run_saved_query_test();
+  } else if (argc == 4 && !strcmp(argv[1], "--benchmark") && atoi(argv[3]) > 1234) benchmark(argv[2], atoi(argv[3]));
+  else if (argc == 4 && !strcmp(argv[1], "--benchmark-saved") && atoi(argv[3]) == 1000000) benchmark_saved(argv[2], atoi(argv[3]));
   else return 2;
   return 0;
 }
