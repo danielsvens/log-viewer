@@ -3,6 +3,7 @@
 #include "log_viewer/core/search.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 struct GuiTabs {
   Rid row, strip, view;
@@ -13,7 +14,9 @@ struct GuiTabs {
 
 static void free_state(Rid page, void *state) {
   (void)page;
-  free(state);
+  GuiTab *tab = state;
+  free(tab->draft);
+  free(tab);
 }
 
 static Rid append_tab(GuiTabs *tabs, const GuiTab *initial) {
@@ -21,11 +24,16 @@ static Rid append_tab(GuiTabs *tabs, const GuiTab *initial) {
 
   if (!state) return R_INVALID_ID;
   *state = *initial;
+  state->draft = strdup(initial->query);
+  if (!state->draft) {
+    free(state);
+    return R_INVALID_ID;
+  }
 
   Rid page = Rwidget_create(R_WIDGET_VBOX);
 
   if (page == R_INVALID_ID) {
-    free(state);
+    free_state(page, state);
     return R_INVALID_ID;
   }
 

@@ -50,6 +50,21 @@ typedef struct {
 
 typedef enum { QUERY_FAILURE = -1, QUERY_NO_MATCH, QUERY_MATCH } QueryResult;
 
+constexpr size_t QUERY_PLAN_LIMIT = 32;
+
+typedef enum { QUERY_INACTIVE, QUERY_INCLUDE, QUERY_EXCLUDE } QueryMode;
+
+typedef struct {
+  uint64_t id, revision;
+  QueryMode mode;
+} QuerySelection;
+
+typedef struct {
+  QuerySelection selections[QUERY_PLAN_LIMIT];
+  char expressions[QUERY_PLAN_LIMIT][QUERY_CAPACITY];
+  size_t count;
+} SavedQueryPlan;
+
 typedef struct {
   char terms_text[QUERY_CAPACITY];
   QueryTerm terms[QUERY_MAX_TERMS];
@@ -67,6 +82,15 @@ typedef struct {
 /* Zero-initialize before first use. Compilation also replaces invalid queries. */
 bool query_compile(Query *query, const char *text);
 QueryResult query_match_filtered_span(const Query *query, const char *text, size_t length, QueryScratch *scratch, LogLevelMask levels);
+
+typedef struct {
+  const Query *query;
+  QueryMode mode;
+} QueryPredicate;
+
+QueryResult query_match_plan(
+    const Query *query, const QueryPredicate *predicates, size_t count, const char *text, size_t length, QueryScratch *scratch, LogLevelMask levels
+);
 QueryResult query_match_span(const Query *query, const char *text, size_t length, QueryScratch *scratch);
 /* Streaming text/AND evaluation for giant records; state is reset per record. */
 QueryResult query_match_text_chunk(const Query *query, const char *text, size_t length, QueryStream *stream, QueryScratch *scratch);

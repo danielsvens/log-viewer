@@ -19,7 +19,8 @@ static constexpr size_t SEARCH_CACHE_ENTRIES = 8;
 
 typedef struct {
   char expression[QUERY_CAPACITY];
-  size_t source, matches, scanned;
+  QuerySelection selections[QUERY_PLAN_LIMIT];
+  size_t selection_count, source, matches, scanned;
   LogLevelMask levels;
   uint64_t epoch, used;
   size_t *ids;
@@ -37,6 +38,7 @@ struct Search {
   size_t requested_source;
   LogLevelMask requested_levels;
   char expression[QUERY_CAPACITY];
+  SavedQueryPlan plan;
   SourceSet sources;
   LogStore store;
   size_t **results, result_pages, result_capacity, matches, scanned;
@@ -82,8 +84,18 @@ static void evict_snapshot(Search *search, size_t index) {
   snapshot_destroy(&search->cache[index]);
 }
 
-static bool same_snapshot(const SearchSnapshot *snapshot, const char *expression, size_t source, LogLevelMask levels) {
-  return snapshot->valid && snapshot->source == source && snapshot->levels == levels && !strcmp(snapshot->expression, expression);
+static bool
+same_snapshot(const SearchSnapshot *snapshot, const char *expression, size_t source, LogLevelMask levels, const QuerySelection *selections, size_t count) {
+  if (!snapshot->valid || snapshot->source != source || snapshot->levels != levels || snapshot->selection_count != count ||
+      strcmp(snapshot->expression, expression))
+    return false;
+
+  for (size_t i = 0; i < count; i++) {
+    QuerySelection a = snapshot->selections[i], b = selections[i];
+    if (a.id != b.id || a.revision != b.revision || a.mode != b.mode) return false;
+  }
+
+  return true;
 }
 
 /* Cache failure is optional: keep searching normally rather than failing the application. */
@@ -105,12 +117,15 @@ static void cache_current(Search *search) {
                                  .all = search->all,
                                  .valid = true };
     memcpy(snapshot.expression, search->expression, sizeof(snapshot.expression));
+    snapshot.selection_count = search->plan.count;
+    memcpy(snapshot.selections, search->plan.selections, snapshot.selection_count * sizeof(*snapshot.selections));
   }
 
   size_t bytes = snapshot_bytes(&snapshot);
 
   for (size_t i = 0; i < SEARCH_CACHE_ENTRIES; i++) {
-    if (same_snapshot(&search->cache[i], snapshot.expression, snapshot.source, snapshot.levels)) evict_snapshot(search, i);
+    if (same_snapshot(&search->cache[i], snapshot.expression, snapshot.source, snapshot.levels, snapshot.selections, snapshot.selection_count))
+      evict_snapshot(search, i);
   }
 
   size_t slot = SEARCH_CACHE_ENTRIES;
@@ -148,7 +163,8 @@ static void restore_preview(Search *search) {
   snapshot_destroy(&search->preview);
 
   for (size_t i = 0; i < SEARCH_CACHE_ENTRIES; i++) {
-    if (!same_snapshot(&search->cache[i], search->expression, search->requested_source, search->requested_levels)) continue;
+    if (!same_snapshot(&search->cache[i], search->expression, search->requested_source, search->requested_levels, search->plan.selections, search->plan.count))
+      continue;
 
     search->preview = search->cache[i];
     search->cache_bytes -= snapshot_bytes(&search->preview);
@@ -274,10 +290,30 @@ match_record(Search *search, uint64_t revision, const Query *query, RecordLocati
   return QUERY_NO_MATCH;
 }
 
+static QueryResult match_plan_record(
+    const Query *query, const QueryPredicate *predicates, size_t count, RecordLocation location, RecordReader *reader, QueryScratch *scratch,
+    LogLevelMask levels
+) {
+  const char *text;
+  int read = record_reader_get(reader, location, &text);
+  if (read < 0) return QUERY_FAILURE;
+  if (!read) return QUERY_NO_MATCH;
+  return query_match_plan(query, predicates, count, text, (size_t)location.length, scratch, levels);
+}
+
+static void destroy_predicates(Query *queries, size_t count) {
+  for (size_t i = 0; i < count; i++) query_destroy(&queries[i]);
+  free(queries);
+}
+
 static void *search_worker(void *context) {
   Search *search = context;
 
   Query query = { 0 };
+  Query *saved = nullptr;
+  QueryPredicate predicates[QUERY_PLAN_LIMIT];
+  size_t predicate_count = 0;
+  bool invalid_plan = false;
   QueryScratch scratch = { 0 };
   RecordReader reader = { 0 };
 
@@ -297,20 +333,35 @@ static void *search_worker(void *context) {
       size_t source = search->requested_source;
       LogLevelMask requested_levels = search->requested_levels;
 
+      SavedQueryPlan plan;
+      plan.count = search->plan.count;
+      memcpy(plan.selections, search->plan.selections, plan.count * sizeof(*plan.selections));
+      memcpy(plan.expressions, search->plan.expressions, plan.count * sizeof(*plan.expressions));
+
       pthread_mutex_unlock(&search->mutex);
       query_compile(&query, expression);
+      destroy_predicates(saved, predicate_count);
+      saved = plan.count ? calloc(plan.count, sizeof(*saved)) : nullptr;
+      predicate_count = saved ? plan.count : 0;
+      bool allocation_failed = query.allocation_failed || (plan.count && !saved);
+      invalid_plan = false;
+      for (size_t i = 0; i < predicate_count; i++) {
+        if (!query_compile(&saved[i], plan.expressions[i])) invalid_plan = true;
+        allocation_failed |= saved[i].allocation_failed;
+        predicates[i] = (QueryPredicate){ &saved[i], plan.selections[i].mode };
+      }
 
       pthread_mutex_lock(&search->mutex);
-
-      if (query.allocation_failed) {
-        search->error = ENOMEM;
-        pthread_mutex_unlock(&search->mutex);
-        break;
-      }
 
       if (requested != atomic_load(&search->requested)) {
         pthread_mutex_unlock(&search->mutex);
         continue;
+      }
+
+      if (allocation_failed) {
+        search->error = ENOMEM;
+        pthread_mutex_unlock(&search->mutex);
+        break;
       }
 
       selected_source = source;
@@ -321,7 +372,7 @@ static void *search_worker(void *context) {
 
       search->published = revision;
       search->matches = search->scanned = 0;
-      unfiltered = query.kind == QUERY_TEXT && !*query.error && !query.term_count;
+      unfiltered = !predicate_count && query.kind == QUERY_TEXT && !*query.error && !query.term_count;
       search->all = selected_source == SEARCH_ALL_SOURCES && unfiltered && levels == LOG_LEVELS_ALL;
 
       if (has_preview(search) && search->preview.epoch == search->history_epoch && search->preview.scanned <= search->store.count) {
@@ -377,7 +428,7 @@ static void *search_worker(void *context) {
     bool idle =
         changed == SIZE_MAX && scanned == count && revision == atomic_load(&search->requested) && search->sources.cycle_complete && !search->sources.loading;
 
-    if (!levels || search->all || *query.error) {
+    if (!levels || search->all || *query.error || invalid_plan) {
       search->matches = search->all ? count : 0;
       scanned = count;
       search->scanned = count;
@@ -402,7 +453,9 @@ static void *search_worker(void *context) {
       QueryResult result = QUERY_NO_MATCH;
 
       if (source_set_contains(&search->sources, selected_source, location.source_id)) {
-        result = unfiltered && levels == LOG_LEVELS_ALL ? QUERY_MATCH : match_record(search, revision, &query, location, &reader, &scratch, levels);
+        if (unfiltered && levels == LOG_LEVELS_ALL) result = QUERY_MATCH;
+        else if (predicate_count) result = match_plan_record(&query, predicates, predicate_count, location, &reader, &scratch, levels);
+        else result = match_record(search, revision, &query, location, &reader, &scratch, levels);
       }
 
       if (result == QUERY_FAILURE) {
@@ -422,9 +475,8 @@ static void *search_worker(void *context) {
 
       search->scanned = scanned;
       finish_preview(search);
-    }
-
-    if (error) search->error = error;
+      if (error) search->error = error;
+    } else error = 0;
     if (idle && !error) wait_for_work(search);
 
     pthread_mutex_unlock(&search->mutex);
@@ -435,6 +487,7 @@ static void *search_worker(void *context) {
   record_reader_destroy(&reader);
   query_scratch_destroy(&scratch);
   query_destroy(&query);
+  destroy_predicates(saved, predicate_count);
 
   return nullptr;
 }
@@ -613,8 +666,18 @@ void search_request(Search *search, const char *expression) {
 }
 
 void search_configure(Search *search, const char *expression, size_t source, LogLevelMask levels) {
+  search_configure_plan(search, expression, source, levels, nullptr);
+}
+
+void search_configure_plan(Search *search, const char *expression, size_t source, LogLevelMask levels, const SavedQueryPlan *plan) {
   pthread_mutex_lock(&search->mutex);
   cache_current(search);
+
+  search->plan.count = plan && plan->count <= QUERY_PLAN_LIMIT ? plan->count : 0;
+  if (search->plan.count) {
+    memcpy(search->plan.selections, plan->selections, plan->count * sizeof(*plan->selections));
+    memcpy(search->plan.expressions, plan->expressions, plan->count * sizeof(*plan->expressions));
+  }
 
   snprintf(search->expression, sizeof(search->expression), "%s", expression);
   search->requested_source = scope_exists(&search->sources, source) ? source : SEARCH_ALL_SOURCES;

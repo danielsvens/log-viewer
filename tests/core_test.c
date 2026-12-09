@@ -766,6 +766,82 @@ static void test_level_filter_history_and_sources(void) {
   unlink(second);
 }
 
+static void test_saved_query_plan(void) {
+  char path[] = "/tmp/log-viewer-plan-XXXXXX";
+  int fd = mkstemp(path);
+  assert(fd >= 0);
+  FILE *file = fdopen(fd, "w");
+  assert(file);
+  assert(
+      fputs(
+          "{\"level\":\"error\",\"event\":\"access\",\"status\":502,\"message\":\"checkout fallback\"}\n"
+          "{\"level\":\"info\",\"event\":\"access\",\"status\":200,\"message\":\"checkout normal\"}\n"
+          "{\"level\":\"error\",\"event\":\"panic\",\"message\":\"payment deadline\"}\n"
+          "{\"level\":\"error\",\"event\":\"panic\",\"message\":\"checkout deadline\"}\n"
+          "{\"level\":\"error\",\"event\":\"panic\",\"message\":\"checkout unrelated\"}\n"
+          "ERROR checkout fallback in plain text\n"
+          "{\"level\":\"warn\",\"event\":\"access\",\"status\":503,\"message\":\"checkout fallback\"}\n",
+          file
+      ) >= 0 &&
+      fclose(file) == 0
+  );
+
+  Search *search;
+  assert(search_open(&search, path, "", true) == SOURCE_OPENED);
+  wait_for_counts(search, 7, 7);
+
+  SavedQueryPlan routine = {
+    .count = 1,
+    .selections = { { .id = 2, .revision = 1, .mode = QUERY_EXCLUDE } },
+    .expressions = { "json | event == \"access\" AND status >= 200 AND status < 400" },
+  };
+  search_configure_plan(search, "checkout", SEARCH_ALL_SOURCES, LOG_LEVELS_ALL, &routine);
+  wait_for_counts(search, 7, 5);
+
+  SavedQueryPlan mixed = {
+    .count = 3,
+    .selections = { { 1, 1, QUERY_INCLUDE }, { 2, 1, QUERY_EXCLUDE }, { 3, 1, QUERY_INCLUDE } },
+    .expressions = { "json | (status >= 500 AND status < 600) OR event == \"panic\"",
+                     "json | event == \"access\" AND status >= 200 AND status < 400",
+                     "~fallback|deadline" },
+  };
+  search_configure_plan(search, "checkout", 0, 1u << LOG_LEVEL_ERROR, &mixed);
+  wait_for_counts(search, 7, 2);
+  search_configure(search, "", SEARCH_ALL_SOURCES, LOG_LEVELS_ALL);
+  wait_for_counts(search, 7, 7);
+
+  file = fopen(path, "a");
+  assert(file && fputs("{\"level\":\"error\",\"event\":\"access\",\"status\":503,\"message\":\"checkout fallback\"}\n", file) >= 0 && fclose(file) == 0);
+  wait_for_counts(search, 8, 8);
+  search_configure_plan(search, "checkout", 0, 1u << LOG_LEVEL_ERROR, &mixed);
+  wait_for_counts(search, 8, 3);
+  assert(search_status(search).reused == 7);
+  mixed.selections[2].mode = QUERY_EXCLUDE;
+  search_configure_plan(search, "checkout", 0, 1u << LOG_LEVEL_ERROR, &mixed);
+  wait_for_counts(search, 8, 1);
+  assert(search_status(search).reused == 0);
+  mixed.selections[2].mode = QUERY_INCLUDE;
+
+  search_configure(search, "", SEARCH_ALL_SOURCES, LOG_LEVELS_ALL);
+  wait_for_counts(search, 8, 8);
+  mixed.selections[0].revision++;
+  strcpy(mixed.expressions[0], "json | status == 503");
+  search_configure_plan(search, "checkout", 0, 1u << LOG_LEVEL_ERROR, &mixed);
+  /* The caller can immediately reuse its plan storage. */
+  strcpy(mixed.expressions[0], "json | status == 200");
+  wait_for_counts(search, 8, 1);
+  assert(search_status(search).reused == 0);
+
+  RecordReader reader = { 0 };
+  TextBuffer buffer = { 0 };
+  LogRecord record;
+  assert(search_read_result(search, 0, &reader, &buffer, &record, 0) == 1 && record.id == 8);
+  record_reader_destroy(&reader);
+  text_buffer_destroy(&buffer);
+  search_close(search);
+  unlink(path);
+}
+
 static void test_cached_search_refresh(void) {
   char path[] = "/tmp/log-viewer-cache-XXXXXX";
   int fd = mkstemp(path);
@@ -971,6 +1047,7 @@ static void test_docker_reconnect(void) {
 int main(void) {
   test_docker_reconnect();
   test_cached_search_refresh();
+  test_saved_query_plan();
   test_cached_search_budget();
   test_level_filter_history_and_sources();
   test_log_levels();

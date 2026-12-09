@@ -6,6 +6,9 @@
 
 typedef struct {
   char query[QUERY_CAPACITY];
+  char *draft;
+  QuerySelection selections[QUERY_PLAN_LIMIT];
+  size_t selection_count;
   LogLevelMask levels;
   size_t scope, horizontal;
   bool follow;

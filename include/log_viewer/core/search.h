@@ -3,6 +3,7 @@
 #include "log_viewer/core/source.h"
 #include "log_viewer/core/log_level.h"
 #include "log_viewer/core/text.h"
+#include "log_viewer/core/query.h"
 
 #include <stdint.h>
 
@@ -38,6 +39,9 @@ void search_close(Search *search);
 void search_request(Search *search, const char *expression);
 /* Replace query, source, and levels together, cancelling the previous search. */
 void search_configure(Search *search, const char *expression, size_t source, LogLevelMask levels);
+/* Copies the plan synchronously. A null plan disables saved predicates.
+ * Change a selection's definition revision whenever its expression changes. */
+void search_configure_plan(Search *search, const char *expression, size_t source, LogLevelMask levels, const SavedQueryPlan *plan);
 LogLevelMask search_levels(Search *search);
 void search_set_levels(Search *search, LogLevelMask levels);
 /* Names are borrowed and remain valid until search_close(), including after discovery. */

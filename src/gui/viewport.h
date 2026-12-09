@@ -15,7 +15,7 @@ typedef struct {
 
 Viewport *viewport_create(Search *search);
 void viewport_destroy(Viewport *view);
-void viewport_configure(Viewport *view, const char *expression, LogLevelMask levels, size_t scope);
+void viewport_configure(Viewport *view, const char *expression, LogLevelMask levels, size_t scope, const SavedQueryPlan *plan);
 void viewport_reconnect(Viewport *view, size_t scope);
 void viewport_pause(Viewport *view, bool paused);
 void viewport_inspect(Viewport *view, size_t row);

@@ -90,14 +90,14 @@ static bool shortcut(Gui *gui, const REvent *event, bool log_focus) {
     Rwindow_close(gui->window);
     break;
   case R_KEY_S:
-    workspace_toggle_tree(gui);
+    workspace_toggle_sidebar(gui);
     break;
   case R_KEY_TAB:
     if (shift) return false;
     if (log_focus) {
-      if (!gui->input_count && !gui->tree_visible) Rwidget_focus(gui->gear);
+      if (!gui->input_count && !gui->sidebar_visible) Rwidget_focus(gui->gear);
       else {
-        if (!gui->tree_visible) workspace_toggle_tree(gui);
+        if (!gui->sidebar_visible) workspace_toggle_sidebar(gui);
         explorer_focus(gui->explorer);
       }
     } else if (Rwidget_get_type(Rwindow_get_focused_widget(gui->window)) == R_WIDGET_TREE_VIEW) Rwidget_focus(gui->table);
@@ -135,9 +135,11 @@ static bool shortcut(Gui *gui, const REvent *event, bool log_focus) {
 int workspace_key_event(Rid window, const REvent *event, void *context) {
   Gui *gui = context;
   Rid focused = Rwindow_get_focused_widget(window);
+  if (event->type == R_EVENT_KEY_DOWN && saved_queries_key(gui->saved, event->key)) return R_TRUE;
   if (Rwindow_has_dialog(window)) {
     if (event->type == R_EVENT_KEY_DOWN && focused != R_INVALID_ID) {
-      if ((!gui->choosing_sources && event->key == R_KEY_Q) || event->key == R_KEY_ESCAPE || (gui->confirming && event->key == R_KEY_N)) {
+      if ((!gui->choosing_sources && Rwidget_get_type(focused) != R_WIDGET_TEXT_INPUT && event->key == R_KEY_Q) || event->key == R_KEY_ESCAPE ||
+          (gui->confirming && event->key == R_KEY_N)) {
         Rdialog_close(focused, R_MESSAGE_RESULT_CANCEL);
         return R_TRUE;
       }
@@ -165,7 +167,7 @@ int workspace_key_event(Rid window, const REvent *event, void *context) {
   if (gui->popup_count) return R_FALSE;
 
   if (focused == gui->input && event->key == R_KEY_ESCAPE) {
-    Rtext_input_set_text(gui->input, tabs_active(gui->tabs)->query);
+    workspace_reset_draft(gui);
     gui->error[0] = 0;
     Rwidget_focus(gui->table);
     return R_TRUE;

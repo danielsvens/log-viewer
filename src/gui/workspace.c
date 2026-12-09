@@ -69,7 +69,7 @@ void workspace_set_follow(Gui *gui, bool enabled) {
 void workspace_sync_controls(Gui *gui) {
   GuiTab *tab = tabs_active(gui->tabs);
   gui->syncing = true;
-  Rtext_input_set_text(gui->input, tab->query);
+  Rtext_input_set_text(gui->input, tab->draft);
   const char *caption = "Mixed levels";
   if (tab->levels == LOG_LEVELS_ALL) caption = level_names[LOG_LEVEL_COUNT];
   else if (!tab->levels) caption = "No levels";
@@ -95,7 +95,9 @@ void workspace_configure(Gui *gui) {
   }
 
   viewport_pan(gui->view, tab->horizontal);
-  viewport_configure(gui->view, tab->query, tab->levels, tab->scope);
+  SavedQueryPlan plan;
+  saved_queries_plan(gui->saved, tab, &plan);
+  viewport_configure(gui->view, tab->query, tab->levels, tab->scope, &plan);
   Rtable_set_virtual_rows(gui->table, 0, cell, gui);
   gui->shown = 0;
   gui->first_painted = INT_MAX;
@@ -104,9 +106,28 @@ void workspace_configure(Gui *gui) {
 static void tab_changed(void *context) {
   Gui *gui = context;
   workspace_sync_controls(gui);
+  saved_queries_refresh(gui->saved);
   workspace_configure(gui);
   gui->restore_scroll = true;
   Rwidget_focus(gui->input);
+}
+
+static void saved_changed(void *context) { workspace_configure(context); }
+
+static void draft_changed(Rid widget, const char *text, void *context) {
+  (void)widget;
+  Gui *gui = context;
+  GuiTab *tab = tabs_active(gui->tabs);
+  char *draft = strdup(text);
+  if (!draft) return;
+  free(tab->draft);
+  tab->draft = draft;
+}
+
+void workspace_reset_draft(Gui *gui) {
+  GuiTab *tab = tabs_active(gui->tabs);
+  draft_changed(gui->input, tab->query, gui);
+  Rtext_input_set_text(gui->input, tab->draft);
 }
 
 static void filter(Rid widget, const char *text, void *context) {
@@ -116,7 +137,7 @@ static void filter(Rid widget, const char *text, void *context) {
   Query query = { 0 };
   if (query_compile(&query, text)) {
     snprintf(tab->query, sizeof(tab->query), "%s", query.text);
-    Rtext_input_set_text(gui->input, tab->query);
+    workspace_reset_draft(gui);
     workspace_configure(gui);
     Rwidget_focus(gui->table);
   } else {
@@ -147,10 +168,16 @@ void workspace_source_action(ExplorerAction action, size_t scope, void *context)
   if (action == EXPLORER_RECONNECT) viewport_reconnect(gui->view, scope);
 }
 
-void workspace_toggle_tree(Gui *gui) {
-  explorer_toggle(gui->explorer);
-  gui->tree_visible = !gui->tree_visible;
-  if (!gui->tree_visible) Rwidget_focus(gui->table);
+void workspace_toggle_sidebar(Gui *gui) {
+  gui->sidebar_visible = !gui->sidebar_visible;
+  Rwidget_set_visibility(gui->sidebar, gui->sidebar_visible ? R_VISIBLE : R_COLLAPSED);
+  Rbutton_set_text(gui->sidebar_button, gui->sidebar_visible ? "Hide sidebar" : "Show sidebar");
+  if (!gui->sidebar_visible) Rwidget_focus(gui->table);
+}
+
+static void sidebar_clicked(Rid widget, void *context) {
+  workspace_toggle_sidebar(context);
+  Rwidget_focus(widget);
 }
 
 static void selected(Rid widget, int row, void *context) {
@@ -268,7 +295,7 @@ void workspace_present_sources(Gui *gui, size_t count, const char *name) {
   set_columns(gui);
 }
 
-typedef enum { SELECT_SOURCES, TOGGLE_TREE, TOGGLE_COLUMN, TOGGLE_PAUSE, SHOW_HELP, SETTINGS_COUNT } SettingsItem;
+typedef enum { SELECT_SOURCES, TOGGLE_SIDEBAR, TOGGLE_COLUMN, TOGGLE_PAUSE, SHOW_HELP, SETTINGS_COUNT } SettingsItem;
 
 static void popup_closed(Rid content, int result, void *context) {
   Gui *gui = context;
@@ -284,8 +311,8 @@ static void popup_closed(Rid content, int result, void *context) {
   case SELECT_SOURCES:
     gui->select_sources = true;
     break;
-  case TOGGLE_TREE:
-    workspace_toggle_tree(gui);
+  case TOGGLE_SIDEBAR:
+    workspace_toggle_sidebar(gui);
     break;
   case TOGGLE_COLUMN:
     gui->show_source = !gui->show_source;
@@ -351,7 +378,7 @@ static void open_popup(Rid anchor, void *context) {
   Rid rows = Rwidget_add_child(gui->popup, Rwidget_create(R_WIDGET_VBOX));
   const char *settings[] = {
     "Select sources…",
-    gui->tree_visible ? "Hide source tree (s)" : "Show source tree (s)",
+    gui->sidebar_visible ? "Hide sidebar (s)" : "Show sidebar (s)",
     gui->show_source ? "Hide Source column" : "Show Source column",
     gui->paused ? "Resume updates" : "Pause updates",
     "Keyboard shortcuts (F1)",
@@ -437,6 +464,7 @@ bool workspace_build(Gui *gui, const GuiTab *initial) {
   Rwidget_set_size(gui->input, -1, GUI_CONTROL_HEIGHT);
   Rtext_input_set_placeholder(gui->input, "Filter logs · Enter to apply");
   Rtext_input_set_committed_callback(gui->input, filter, gui);
+  Rtext_input_set_changed_callback(gui->input, draft_changed, gui);
   gui->severity = button(toolbar, nullptr, open_popup, gui);
   Rwidget_set_size(gui->severity, GUI_SEVERITY_WIDTH, GUI_CONTROL_HEIGHT);
   Rwidget_set_tooltip(gui->severity, "Filter by severity");
@@ -452,13 +480,24 @@ bool workspace_build(Gui *gui, const GuiTab *initial) {
   Rwidget_set_hit_testable(chevron, R_FALSE);
   Rcustom_set_paint_callback(chevron, paint_chevron, nullptr);
 
+  gui->sidebar_button = button(toolbar, "Hide sidebar", sidebar_clicked, gui);
+  gui->sidebar_visible = true;
+  Rid chips = Rwidget_add_child(root, Rwidget_create(R_WIDGET_VBOX));
   Rid workspace = Rwidget_add_child(root, Rwidget_create(R_WIDGET_SPLITTER));
   Rsplitter_set_orientation(workspace, R_HORIZONTAL);
-  Rsplitter_set_min_pane_size(workspace, 160);
+  Rsplitter_set_min_pane_size(workspace, 208);
   Rslot_set_fill(workspace, 1);
   Rslot_set_padding(workspace, GUI_SPACE_EDGE, 0, GUI_SPACE_EDGE, 0);
-  gui->explorer = explorer_create(workspace, workspace_source_action, gui);
-  explorer_toggle(gui->explorer);
+  gui->sidebar = Rwidget_add_child(workspace, Rwidget_create(R_WIDGET_SPLITTER));
+  Rsplitter_set_orientation(gui->sidebar, R_VERTICAL);
+  Rsplitter_set_min_pane_size(gui->sidebar, 64);
+  Rslot_set_fill(gui->sidebar, 0.22f);
+  Rwidget_set_focusable(gui->sidebar, R_TRUE);
+  Rwidget_set_accessible_name(gui->sidebar, "Resize Sources and Saved Queries");
+  gui->explorer = explorer_create(gui->sidebar, workspace_source_action, gui);
+  if (!gui->tabs || !gui->explorer) return false;
+  gui->saved = saved_queries_create(gui->window, gui->sidebar, chips, gui->input, gui->tabs, saved_changed, gui);
+  if (!gui->saved) return false;
   Rid editor = Rwidget_add_child(workspace, Rwidget_create(R_WIDGET_VBOX));
   Rslot_set_fill(editor, 0.78f);
 
@@ -513,6 +552,7 @@ void workspace_refresh(Gui *gui) {
     Rwindow_close(gui->window);
     return;
   }
+  saved_queries_update(gui->saved);
   GuiTab *tab = tabs_active(gui->tabs);
   if (!gui->restore && gui->first_painted != INT_MAX) tab->top = gui->first_painted;
   gui->first_painted = INT_MAX;

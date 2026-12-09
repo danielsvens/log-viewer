@@ -400,34 +400,8 @@ static QueryResult match_json_expression(const Query *query, size_t node, JsonWo
   return match_json_expression(query, expression.right, workspace);
 }
 
-QueryResult query_match_filtered_span(const Query *query, const char *text, size_t length, QueryScratch *scratch, LogLevelMask levels) {
-  if (*query->error || !levels) return QUERY_NO_MATCH;
-
-  bool needs_copy = query->kind == QUERY_JSON || levels != LOG_LEVELS_ALL;
-
-  for (size_t i = 0; !needs_copy && i < length; i++) {
-    unsigned char byte = (unsigned char)text[i];
-
-    if (byte < 32 || byte == 127) needs_copy = true;
-  }
-
-  if (needs_copy) {
-    if (!text_buffer_sanitize(&scratch->normalized, text, length)) return QUERY_FAILURE;
-
-    text = scratch->normalized.data;
-    length = scratch->normalized.length;
-  }
-
-  bool parsed_json = false;
-
-  if (levels != LOG_LEVELS_ALL) {
-    LogLevel level;
-
-    if (!log_level_detect(text, length, &scratch->json, &level)) return QUERY_FAILURE;
-    if (!(levels & (1u << level))) return QUERY_NO_MATCH;
-
-    parsed_json = scratch->json.root != nullptr;
-  }
+static inline QueryResult match_normalized(const Query *query, const char *text, size_t length, QueryScratch *scratch, bool *parsed_json) {
+  if (*query->error) return QUERY_NO_MATCH;
 
   if (query->kind == QUERY_TEXT) {
     for (size_t i = 0; i < query->term_count; i++) {
@@ -456,11 +430,62 @@ QueryResult query_match_filtered_span(const Query *query, const char *text, size
     return result == 0 ? QUERY_MATCH : QUERY_NO_MATCH;
   }
 
-  JsonFieldResult found = parsed_json ? JSON_FIELD_FOUND : json_workspace_parse(text, length, &scratch->json);
+  if (!*parsed_json) {
+    if (json_workspace_parse(text, length, &scratch->json) == JSON_FIELD_ERROR) return QUERY_FAILURE;
+    *parsed_json = true;
+  }
 
-  if (found == JSON_FIELD_ERROR) return QUERY_FAILURE;
+  return scratch->json.root ? match_json_expression(query, query->root, &scratch->json) : QUERY_NO_MATCH;
+}
 
-  return found == JSON_FIELD_FOUND ? match_json_expression(query, query->root, &scratch->json) : QUERY_NO_MATCH;
+QueryResult query_match_plan(
+    const Query *query, const QueryPredicate *predicates, size_t count, const char *text, size_t length, QueryScratch *scratch, LogLevelMask levels
+) {
+  if (*query->error || !levels) return QUERY_NO_MATCH;
+
+  bool needs_copy = levels != LOG_LEVELS_ALL || query->kind == QUERY_JSON;
+
+  for (size_t i = 0; !needs_copy && i < count; i++) needs_copy = predicates[i].query->kind == QUERY_JSON;
+
+  for (size_t i = 0; !needs_copy && i < length; i++) {
+    unsigned char byte = (unsigned char)text[i];
+
+    if (byte < 32 || byte == 127) needs_copy = true;
+  }
+
+  if (needs_copy) {
+    if (!text_buffer_sanitize(&scratch->normalized, text, length)) return QUERY_FAILURE;
+
+    text = scratch->normalized.data;
+    length = scratch->normalized.length;
+  }
+
+  bool parsed_json = false;
+
+  if (levels != LOG_LEVELS_ALL) {
+    LogLevel level;
+
+    if (!log_level_detect(text, length, &scratch->json, &level)) return QUERY_FAILURE;
+    if (!(levels & (1u << level))) return QUERY_NO_MATCH;
+
+    /* Severity detection parsed the object or found no object to query. */
+    parsed_json = true;
+  }
+
+  QueryResult result = match_normalized(query, text, length, scratch, &parsed_json);
+  if (result != QUERY_MATCH) return result;
+
+  for (size_t i = 0; i < count; i++) {
+    result = match_normalized(predicates[i].query, text, length, scratch, &parsed_json);
+    if (result == QUERY_FAILURE) return result;
+    if ((result == QUERY_MATCH) != (predicates[i].mode == QUERY_INCLUDE)) return QUERY_NO_MATCH;
+  }
+
+  return QUERY_MATCH;
+}
+
+QueryResult query_match_filtered_span(const Query *query, const char *text, size_t length, QueryScratch *scratch, LogLevelMask levels) {
+  return query_match_plan(query, nullptr, 0, text, length, scratch, levels);
 }
 
 QueryResult query_match_span(const Query *query, const char *text, size_t length, QueryScratch *scratch) {

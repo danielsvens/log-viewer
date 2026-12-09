@@ -1,0 +1,48 @@
+diff --git a/src/widgets/splitter.c b/src/widgets/splitter.c
+index 2250304..58f7879 100644
+--- a/src/widgets/splitter.c
++++ b/src/widgets/splitter.c
+@@ -81,6 +81,10 @@ static void rvn_splitter_arrange(rvn_widget_t* widget) {
+ 		seen++;
+ 		/* the last pane takes what is left, so rounding never leaves a gap */
+ 		size = seen == panes ? rvn_maxf(0.0f, main_size - position) : floorf(available * rvn_splitter_weight(child) / total + 0.5f);
++		if (panes == 2 && seen == 1) {
++			float minimum = rvn_minf(((const rvn_splitter_t*)widget)->min_pane, available * 0.5f);
++			size = rvn_clampf(size, minimum, available - minimum);
++		}
+ 		if (horizontal) rvn_widget_arrange_slot(child, rvn_rect(position, 0.0f, size, cross_size));
+ 		else rvn_widget_arrange_slot(child, rvn_rect(0.0f, position, cross_size, size));
+ 		position += size + handle;
+@@ -142,6 +146,22 @@ static int rvn_splitter_event(rvn_widget_t* widget, const REvent* event) {
+ 	uint32_t i;
+ 
+ 	switch (event->type) {
++		case R_EVENT_KEY_DOWN: {
++			RKey decrease = horizontal ? R_KEY_LEFT : R_KEY_UP;
++			RKey increase = horizontal ? R_KEY_RIGHT : R_KEY_DOWN;
++			float total, minimum, size;
++			if (!(widget->flags & RVN_WF_FOCUSED) || rvn_splitter_pane_count(widget) != 2) return R_FALSE;
++			if (event->key != decrease && event->key != increase) return R_FALSE;
++			if (!rvn_splitter_handle_rect(widget, 0, &rect, &before, &after)) return R_FALSE;
++			total = rvn_splitter_pane_size(widget, before) + rvn_splitter_pane_size(widget, after);
++			minimum = rvn_minf(splitter->min_pane, total * 0.5f);
++			size = rvn_splitter_pane_size(widget, before) + total * (event->key == decrease ? -0.05f : 0.05f);
++			size = rvn_clampf(size, minimum, total - minimum);
++			before->slot.fill = rvn_maxf(size, 0.0001f);
++			after->slot.fill = rvn_maxf(total - size, 0.0001f);
++			rvn_widget_invalidate_layout(widget);
++			return R_TRUE;
++		}
+ 		case R_EVENT_MOUSE_DOWN: {
+ 			int handle = rvn_splitter_handle_at(widget, event->local_x, event->local_y);
+ 			if (event->button != R_MOUSE_LEFT || handle < 0) return R_FALSE;
+@@ -204,7 +224,8 @@ static void rvn_splitter_paint_overlay(rvn_widget_t* widget, RPainter* painter)
+ 	int count = (int)rvn_splitter_pane_count(widget) - 1, i;
+ 	for (i = 0; i < count; i++) {
+ 		rvn_rect_t rect, line;
+-		int hot = i == splitter->drag_handle || (i == splitter->hot_handle && splitter->drag_handle < 0);
++		int hot = i == splitter->drag_handle || (i == splitter->hot_handle && splitter->drag_handle < 0)
++			|| (count == 1 && (widget->flags & RVN_WF_FOCUSED));
+ 		if (!rvn_splitter_handle_rect(widget, i, &rect, NULL, NULL)) continue;
+ 		if (hot && rvn_widget_glass(widget)) {
+ 			/* a short grip in the middle of the handle */

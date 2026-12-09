@@ -23,7 +23,6 @@ struct Explorer {
   ExplorerCallback callback;
   void *context;
   size_t scope;
-  bool visible;
   ExplorerSnapshot *snapshot;
   Rid *items;
 };
@@ -157,14 +156,13 @@ Explorer *explorer_create(Rid workspace, ExplorerCallback callback, void *contex
   explorer->tree = add_child(explorer->pane, Rwidget_create(R_WIDGET_TREE_VIEW));
   if (heading == R_INVALID_ID || button == R_INVALID_ID || explorer->tree == R_INVALID_ID) goto fail;
 
-  explorer->visible = true;
   explorer->scope = SEARCH_ALL_SOURCES;
   explorer->callback = callback;
   explorer->context = context;
 
-  Rslot_set_fill(explorer->pane, 0.22f);
-  Rslot_set_padding(header, GUI_SPACE_CONTROL, 0, GUI_SPACE_CONTROL, GUI_SPACE_CONTROL);
-  Rpanel_set_spacing(header, GUI_SPACE_CONTROL);
+  Rslot_set_fill(explorer->pane, 1);
+  Rslot_set_padding(header, GUI_SPACE_SMALL, GUI_SPACE_SMALL, GUI_SPACE_SMALL, GUI_SPACE_SMALL);
+  Rpanel_set_spacing(header, GUI_SPACE_SMALL);
   Rslot_set_valign(heading, R_VALIGN_CENTER);
   Rslot_set_fill(heading, 1.0f);
   Rslot_set_fill(explorer->tree, 1.0f);
@@ -179,15 +177,8 @@ fail:
   return nullptr;
 }
 
-void explorer_toggle(Explorer *explorer) {
-  if (!explorer) return;
-  explorer->visible = !explorer->visible;
-  Rwidget_set_visibility(explorer->pane, explorer->visible ? R_VISIBLE : R_COLLAPSED);
-}
-
 void explorer_focus(Explorer *explorer) {
   if (!explorer) return;
-  if (!explorer->visible) explorer_toggle(explorer);
   Rwidget_focus(explorer->tree);
 }
 
