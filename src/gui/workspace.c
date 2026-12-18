@@ -314,18 +314,23 @@ static void mapping_cancel(Rid widget, void *context) {
 static void mapping_save(Rid widget, void *context) {
   Gui *gui = context;
   FieldMapping mapping = { 0 };
+
   for (size_t i = 0; i < FIELD_MAPPING_COUNT; i++) {
     const char *text = Rtext_input_get_text(gui->mapping_inputs[i]);
     while (*text == ' ' || *text == '\t') text++;
+
     size_t length = strlen(text);
     while (length && (text[length - 1] == ' ' || text[length - 1] == '\t')) length--;
+
     if (length >= FIELD_PATH_SIZE || memchr(text, '\r', length) || memchr(text, '\n', length)) {
       Rlabel_set_text(gui->mapping_error, "Field paths must be shorter than 128 bytes and fit on one line.");
       Rwidget_set_visibility(gui->mapping_error, R_VISIBLE);
       return;
     }
+
     memcpy(mapping.paths[i], text, length);
   }
+
   if (!field_mapping_save(&mapping)) {
     char error[256];
     snprintf(error, sizeof(error), "Unable to save mapping: %s", strerror(errno));
@@ -333,6 +338,7 @@ static void mapping_save(Rid widget, void *context) {
     Rwidget_set_visibility(gui->mapping_error, R_VISIBLE);
     return;
   }
+
   gui->mapping = mapping;
   viewport_set_mapping(gui->view, &mapping);
   set_columns(gui);
@@ -344,9 +350,11 @@ static void mapping_dialog(Gui *gui) {
   Rid panel = Rwidget_create(R_WIDGET_VBOX);
   Rwidget_set_size(panel, 430, -1);
   Rpanel_set_spacing(panel, GUI_SPACE_CONTROL);
+
   Rid title = Rwidget_add_child(panel, Rlabel_create("Field to column mapping"));
   Rlabel_set_text_size(title, 18);
   Rwidget_add_child(panel, Rlabel_create("JSON paths; leave blank to use the default. Missing fields use the default."));
+
   for (size_t i = 0; i < FIELD_MAPPING_COUNT; i++) {
     Rwidget_add_child(panel, Rlabel_create(labels[i]));
     gui->mapping_inputs[i] = Rwidget_add_child(panel, Rwidget_create(R_WIDGET_TEXT_INPUT));
@@ -354,14 +362,17 @@ static void mapping_dialog(Gui *gui) {
     Rtext_input_set_text(gui->mapping_inputs[i], gui->mapping.paths[i]);
     Rtext_input_set_placeholder(gui->mapping_inputs[i], i == 0 ? "e.g. applevel" : "e.g. request.id");
   }
+
   gui->mapping_error = Rwidget_add_child(panel, Rlabel_create(""));
   Rlabel_set_wrap(gui->mapping_error, R_TRUE);
   Rwidget_set_visibility(gui->mapping_error, R_COLLAPSED);
+
   Rid actions = Rwidget_add_child(panel, Rwidget_create(R_WIDGET_HBOX));
   Rslot_set_halign(actions, R_HALIGN_RIGHT);
   Rpanel_set_spacing(actions, GUI_SPACE_CONTROL);
   button(actions, "Cancel", mapping_cancel, gui);
   button(actions, "Save", mapping_save, gui);
+
   Rdialog_open(gui->window, panel, nullptr, nullptr);
   Rwidget_focus(gui->mapping_inputs[0]);
 }
@@ -630,6 +641,7 @@ void workspace_refresh(Gui *gui) {
     gui->open_mapping = false;
     mapping_dialog(gui);
   }
+
   /* Native input dispatch may still need the window after a quit keystroke. */
   if (gui->quit_requested) {
     Rwindow_set_close_callback(gui->window, nullptr, nullptr);

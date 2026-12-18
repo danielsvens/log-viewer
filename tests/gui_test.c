@@ -756,12 +756,14 @@ static void test_mapping(void) {
   long_message[700] = 0;
   snprintf(long_record, sizeof(long_record), "{\"message\":\"%s\"}\n", long_message);
   append(path, long_record);
+
   Search *search;
   assert(search_open(&search, path, "", true) == SOURCE_OPENED);
   Gui gui = { 0 };
   open_workspace(&gui, search);
   workspace_present_sources(&gui, 1, path);
   await_count(&gui, 3);
+
   open_mapping(&gui);
   Rtext_input_set_text(gui.mapping_inputs[0], "  applevel \t");
   Rtext_input_set_text(gui.mapping_inputs[1], "message");
@@ -780,20 +782,24 @@ static void test_mapping(void) {
   wait_cell(&gui, 1, 2, "");
   wait_cell(&gui, 1, 3, "INFO fallback");
   wait_cell(&gui, 2, 3, long_message);
+
   viewport_pan(gui.view, 600);
   wait_cell(&gui, 2, 3, long_message + 600);
   viewport_pan(gui.view, 0);
   wait_cell(&gui, 0, 3, "hello");
   assert(!strcmp(Rtable_get_cell(gui.table, 0, 0), "1"));
+
   Rtable_set_selected(gui.table, 0);
   Rwidget_focus(gui.table);
   Rid editor = open_inspector(&gui);
   assert(strstr(Rtext_editor_get_text(editor), "applevel"));
   assert(strstr(Rtext_editor_get_text(editor), "request"));
   key(&gui, R_KEY_ESCAPE, 0);
+
   FieldMapping loaded;
   field_mapping_load(&loaded);
   assert(!strcmp(loaded.paths[0], "applevel") && !strcmp(loaded.paths[2], "request.id") && !*loaded.paths[3]);
+
   open_mapping(&gui);
   for (size_t i = 0; i < FIELD_MAPPING_COUNT; i++) Rtext_input_set_text(gui.mapping_inputs[i], "");
   Rwidget_focus(gui.mapping_inputs[3]);
@@ -804,6 +810,7 @@ static void test_mapping(void) {
   wait_cell(&gui, 0, 2, "{\"applevel\":\"NOTICE\",\"message\":\"hello\",\"request\":{\"id\":42}}");
   field_mapping_load(&loaded);
   for (size_t i = 0; i < FIELD_MAPPING_COUNT; i++) assert(!*loaded.paths[i]);
+
   close_workspace(&gui, search);
   assert(!unlink(path));
   char config_file[sizeof(config) + 32], config_dir[sizeof(config) + 16];

@@ -11,9 +11,11 @@
 constexpr size_t CACHE_ROWS = 256;
 constexpr size_t PREVIEW_BYTES = 4096;
 
+static constexpr size_t FIELD_PREVIEW_BYTES = 511;
+
 typedef struct {
   char message[PREVIEW_BYTES + 1], number[24];
-  char fields[FIELD_MAPPING_COUNT][512];
+  char fields[FIELD_MAPPING_COUNT][FIELD_PREVIEW_BYTES + 1];
   bool mapped[FIELD_MAPPING_COUNT];
   const char *source;
   LogLevel level;
@@ -93,6 +95,7 @@ static size_t read_rows(
       message = field.text;
       length = field.length;
     }
+
     size_t offset = horizontal > length ? length : horizontal;
     while (offset < length && ((unsigned char)message[offset] & 0xc0) == 0x80) offset++;
     size_t end = length - offset > PREVIEW_BYTES ? offset + PREVIEW_BYTES : length;
@@ -102,6 +105,7 @@ static size_t read_rows(
       row->message[j - offset] = byte < 32 || byte == 127 ? ' ' : (char)byte;
     }
     row->message[end - offset] = 0;
+
     snprintf(row->number, sizeof(row->number), "%" PRIu64, record.id);
     row->source = record.source ? record.source : "";
     row->json = !mapped_message && !offset && json->root != nullptr;
@@ -370,6 +374,7 @@ const char *viewport_cell(Viewport *view, size_t row, LogColumn column, LogCellS
       value = preview->fields[0];
       style->level = LOG_LEVEL_UNKNOWN;
     }
+
     snprintf(text, sizeof(text), "%s", value);
     pthread_mutex_unlock(&view->lock);
     return text;

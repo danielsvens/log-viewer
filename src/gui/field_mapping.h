@@ -1,9 +1,9 @@
 #pragma once
 
-#include <stdbool.h>
 #include <stddef.h>
 
-enum { FIELD_PATH_SIZE = 128, FIELD_MAPPING_COUNT = 4 };
+constexpr size_t FIELD_PATH_SIZE = 128;
+constexpr size_t FIELD_MAPPING_COUNT = 4;
 
 typedef struct {
   char paths[FIELD_MAPPING_COUNT][FIELD_PATH_SIZE];
