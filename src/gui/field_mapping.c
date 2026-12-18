@@ -15,12 +15,19 @@ static char *path_for_mapping(bool create) {
   } else dir = strdup(base);
   if (!dir) return nullptr;
   if (create) {
-    for (char *p = dir + 1; *p; p++) if (*p == '/') {
-      *p = 0;
-      if (mkdir(dir, 0700) && errno != EEXIST) { free(dir); return nullptr; }
-      *p = '/';
+    for (char *p = dir + 1; *p; p++)
+      if (*p == '/') {
+        *p = 0;
+        if (mkdir(dir, 0700) && errno != EEXIST) {
+          free(dir);
+          return nullptr;
+        }
+        *p = '/';
+      }
+    if (mkdir(dir, 0700) && errno != EEXIST) {
+      free(dir);
+      return nullptr;
     }
-    if (mkdir(dir, 0700) && errno != EEXIST) { free(dir); return nullptr; }
   }
   char *app = nullptr;
   if (asprintf(&app, "%s/log-viewer", dir) >= 0) {
@@ -43,9 +50,15 @@ void field_mapping_load(FieldMapping *mapping) {
   for (size_t i = 0; valid && i < FIELD_MAPPING_COUNT; i++) {
     valid = fgets(line, sizeof(line), file) != nullptr;
     char *end = valid ? strchr(line, '\n') : nullptr;
-    if (!end) { valid = false; break; }
+    if (!end) {
+      valid = false;
+      break;
+    }
     *end = 0;
-    if (strlen(line) >= FIELD_PATH_SIZE) { valid = false; break; }
+    if (strlen(line) >= FIELD_PATH_SIZE) {
+      valid = false;
+      break;
+    }
     strcpy(loaded.paths[i], line);
   }
   if (valid && fgetc(file) == EOF && !ferror(file)) *mapping = loaded;
@@ -54,10 +67,16 @@ void field_mapping_load(FieldMapping *mapping) {
 
 bool field_mapping_save(const FieldMapping *mapping) {
   for (size_t i = 0; i < FIELD_MAPPING_COUNT; i++)
-    if (strnlen(mapping->paths[i], FIELD_PATH_SIZE) >= FIELD_PATH_SIZE || strpbrk(mapping->paths[i], "\r\n")) { errno = EINVAL; return false; }
+    if (strnlen(mapping->paths[i], FIELD_PATH_SIZE) >= FIELD_PATH_SIZE || strpbrk(mapping->paths[i], "\r\n")) {
+      errno = EINVAL;
+      return false;
+    }
   char *path = path_for_mapping(true), *tmp = nullptr;
   if (!path) return false;
-  if (asprintf(&tmp, "%s.XXXXXX", path) < 0) { free(path); return false; }
+  if (asprintf(&tmp, "%s.XXXXXX", path) < 0) {
+    free(path);
+    return false;
+  }
   int fd = mkstemp(tmp);
   bool ok = false;
   if (fd >= 0) {
@@ -69,7 +88,11 @@ bool field_mapping_save(const FieldMapping *mapping) {
       if (fclose(file)) ok = false;
       if (ok) ok = rename(tmp, path) == 0;
     } else close(fd);
-    if (!ok) { int error = errno; unlink(tmp); errno = error; }
+    if (!ok) {
+      int error = errno;
+      unlink(tmp);
+      errno = error;
+    }
   }
   free(tmp);
   free(path);

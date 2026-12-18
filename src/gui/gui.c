@@ -100,6 +100,7 @@ static void try_replace(Gui *gui, GuiSession *current, GuiSession *pending) {
   *current = *pending;
   *pending = (GuiSession){ 0 };
   gui->view = view;
+  viewport_set_mapping(view, &gui->mapping);
   tabs_reset_sources(gui->tabs);
   explorer_snapshot_destroy(gui->sources);
   gui->sources = nullptr;

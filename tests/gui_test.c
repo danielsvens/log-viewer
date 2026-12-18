@@ -729,7 +729,10 @@ static void wait_cell(Gui *gui, int row, int column, const char *expected) {
   double deadline = seconds() + 5;
   while (strcmp(Rtable_get_cell(gui->table, row, column), expected)) {
     frame(gui);
-    if (seconds() >= deadline) { fprintf(stderr, "row %d col %d expected %s got %s\n", row, column, expected, Rtable_get_cell(gui->table, row, column)); abort(); }
+    if (seconds() >= deadline) {
+      fprintf(stderr, "row %d col %d expected %s got %s\n", row, column, expected, Rtable_get_cell(gui->table, row, column));
+      abort();
+    }
   }
 }
 

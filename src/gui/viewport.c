@@ -45,12 +45,20 @@ static void signal_request(Viewport *view) {
 
 static bool same_results(SearchStatus a, SearchStatus b) { return a.revision == b.revision && a.history_epoch == b.history_epoch && a.cached == b.cached; }
 
-static size_t
-read_rows(Search *search, size_t start, size_t count, size_t horizontal, Preview *rows, RecordReader *reader, TextBuffer *buffer, JsonWorkspace *json, const FieldMapping *mapping) {
+static size_t read_rows(
+    Search *search, size_t start, size_t count, size_t horizontal, Preview *rows, RecordReader *reader, TextBuffer *buffer, JsonWorkspace *json,
+    const FieldMapping *mapping
+) {
+  size_t limit = horizontal + PREVIEW_BYTES;
+  for (size_t m = 0; m < FIELD_MAPPING_COUNT; m++) {
+    if (*mapping->paths[m]) {
+      limit = 0;
+      break;
+    }
+  }
+
   for (size_t i = 0; i < count; i++) {
     LogRecord record;
-    size_t limit = horizontal + PREVIEW_BYTES;
-    for (size_t m = 0; m < FIELD_MAPPING_COUNT; m++) if (*mapping->paths[m]) { limit = 0; break; }
     int result = search_read_result(search, start + i, reader, buffer, &record, limit);
     if (!result) return i;
 
@@ -67,9 +75,12 @@ read_rows(Search *search, size_t start, size_t count, size_t horizontal, Preview
       JsonFieldSpan field;
       if (*mapping->paths[m] && json_workspace_log_field(json, mapping->paths[m], &field) == JSON_FIELD_FOUND) {
         size_t n = field.length < sizeof(row->fields[m]) - 1 ? field.length : sizeof(row->fields[m]) - 1;
-        memcpy(row->fields[m], field.text, n);
+        while (n < field.length && n && ((unsigned char)field.text[n] & 0xc0) == 0x80) n--;
+        for (size_t j = 0; j < n; j++) {
+          unsigned char byte = (unsigned char)field.text[j];
+          row->fields[m][j] = byte < 32 || byte == 127 ? ' ' : (char)byte;
+        }
         row->fields[m][n] = 0;
-        for (size_t j = 0; j < n; j++) if ((unsigned char)row->fields[m][j] < 32 || (unsigned char)row->fields[m][j] == 127) row->fields[m][j] = ' ';
         row->mapped[m] = true;
       }
     }
@@ -349,8 +360,14 @@ const char *viewport_cell(Viewport *view, size_t row, LogColumn column, LogCellS
     else if (column == COLUMN_SOURCE) value = preview->source;
     else if (column == COLUMN_DATA1) value = preview->mapped[2] ? preview->fields[2] : "";
     else if (column == COLUMN_DATA2) value = preview->mapped[3] ? preview->fields[3] : "";
-    if (column == COLUMN_LEVEL && preview->mapped[0]) { value = preview->fields[0]; style->level = LOG_LEVEL_UNKNOWN; }
-    if (column == COLUMN_MESSAGE && preview->mapped[1]) { value = preview->fields[1]; style->json = false; }
+    if (column == COLUMN_LEVEL && preview->mapped[0]) {
+      value = preview->fields[0];
+      style->level = LOG_LEVEL_UNKNOWN;
+    }
+    if (column == COLUMN_MESSAGE && preview->mapped[1]) {
+      value = preview->fields[1];
+      style->json = false;
+    }
     snprintf(text, sizeof(text), "%s", value);
     pthread_mutex_unlock(&view->lock);
     return text;

@@ -560,6 +560,7 @@ bool workspace_build(Gui *gui, const GuiTab *initial) {
   Rid workspace = Rwidget_add_child(root, Rwidget_create(R_WIDGET_SPLITTER));
   Rsplitter_set_orientation(workspace, R_HORIZONTAL);
   Rsplitter_set_min_pane_size(workspace, 208);
+  Rwidget_set_color(workspace, R_COLOR_SEPARATOR, 0, 0, 0, 0);
   Rwidget_set_focusable(workspace, R_TRUE);
   Rwidget_set_accessible_name(workspace, "Resize sidebar and log view");
   Rslot_set_fill(workspace, 1);
