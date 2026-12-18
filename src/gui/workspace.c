@@ -2,6 +2,7 @@
 #include "spacing.h"
 
 #include <limits.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,7 +41,15 @@ static void paint_chevron(Rid widget, RPainter *painter, float width, float heig
   Rdraw_line(painter, x, y + 1.5f, x + 3, y - 1.5f, 1, r, g, b, a);
 }
 
-static LogColumn log_column(const Gui *gui, int column) { return !gui->show_source && column == COLUMN_SOURCE ? COLUMN_MESSAGE : (LogColumn)column; }
+static LogColumn log_column(const Gui *gui, int column) {
+  if (column == 0) return COLUMN_RECORD;
+  if (column == 1) return COLUMN_LEVEL;
+  int next = 2;
+  if (gui->show_source && column == next++) return COLUMN_SOURCE;
+  if (*gui->mapping.paths[2] && column == next++) return COLUMN_DATA1;
+  if (*gui->mapping.paths[3] && column == next++) return COLUMN_DATA2;
+  return COLUMN_MESSAGE;
+}
 
 static const char *cell(Rid table, int row, int column, void *context) {
   (void)table;
@@ -274,6 +283,8 @@ static void set_columns(Gui *gui) {
   Rtable_add_column(gui->table, "Record", 80);
   Rtable_add_column(gui->table, "Level", 72);
   if (gui->show_source) Rtable_add_column(gui->table, "Source", 150);
+  if (*gui->mapping.paths[2]) Rtable_add_column(gui->table, gui->mapping.paths[2], 150);
+  if (*gui->mapping.paths[3]) Rtable_add_column(gui->table, gui->mapping.paths[3], 150);
   int message = Rtable_add_column(gui->table, "Message", 160);
   Rtable_set_column_fill(gui->table, message, 1);
   for (int i = 0; i <= message; i++) Rtable_set_column_sortable(gui->table, i, R_FALSE);
@@ -295,7 +306,64 @@ void workspace_present_sources(Gui *gui, size_t count, const char *name) {
   set_columns(gui);
 }
 
-typedef enum { SELECT_SOURCES, TOGGLE_SIDEBAR, TOGGLE_COLUMN, TOGGLE_PAUSE, SHOW_HELP, SETTINGS_COUNT } SettingsItem;
+static void mapping_cancel(Rid widget, void *context) {
+  (void)context;
+  Rdialog_close(widget, 0);
+}
+
+static void mapping_save(Rid widget, void *context) {
+  Gui *gui = context;
+  FieldMapping mapping = { 0 };
+  for (size_t i = 0; i < FIELD_MAPPING_COUNT; i++) {
+    const char *text = Rtext_input_get_text(gui->mapping_inputs[i]);
+    if (strlen(text) >= FIELD_PATH_SIZE || strpbrk(text, "\r\n")) {
+      Rlabel_set_text(gui->mapping_error, "Field paths must be shorter than 128 bytes and fit on one line.");
+      Rwidget_set_visibility(gui->mapping_error, R_VISIBLE);
+      return;
+    }
+    strcpy(mapping.paths[i], text);
+  }
+  if (!field_mapping_save(&mapping)) {
+    char error[256];
+    snprintf(error, sizeof(error), "Unable to save mapping: %s", strerror(errno));
+    Rlabel_set_text(gui->mapping_error, error);
+    Rwidget_set_visibility(gui->mapping_error, R_VISIBLE);
+    return;
+  }
+  gui->mapping = mapping;
+  viewport_set_mapping(gui->view, &mapping);
+  set_columns(gui);
+  Rdialog_close(widget, 1);
+}
+
+static void mapping_dialog(Gui *gui) {
+  static const char *labels[] = { "Level field", "Message field", "Additional field 1", "Additional field 2" };
+  Rid panel = Rwidget_create(R_WIDGET_VBOX);
+  Rwidget_set_size(panel, 430, -1);
+  Rpanel_set_spacing(panel, GUI_SPACE_CONTROL);
+  Rid title = Rwidget_add_child(panel, Rlabel_create("Field to column mapping"));
+  Rlabel_set_text_size(title, 18);
+  Rwidget_add_child(panel, Rlabel_create("JSON paths; leave blank to use the default. Missing fields use the default."));
+  for (size_t i = 0; i < FIELD_MAPPING_COUNT; i++) {
+    Rwidget_add_child(panel, Rlabel_create(labels[i]));
+    gui->mapping_inputs[i] = Rwidget_add_child(panel, Rwidget_create(R_WIDGET_TEXT_INPUT));
+    Rwidget_set_accessible_name(gui->mapping_inputs[i], labels[i]);
+    Rtext_input_set_text(gui->mapping_inputs[i], gui->mapping.paths[i]);
+    Rtext_input_set_placeholder(gui->mapping_inputs[i], i == 0 ? "e.g. applevel" : "e.g. request.id");
+  }
+  gui->mapping_error = Rwidget_add_child(panel, Rlabel_create(""));
+  Rlabel_set_wrap(gui->mapping_error, R_TRUE);
+  Rwidget_set_visibility(gui->mapping_error, R_COLLAPSED);
+  Rid actions = Rwidget_add_child(panel, Rwidget_create(R_WIDGET_HBOX));
+  Rslot_set_halign(actions, R_HALIGN_RIGHT);
+  Rpanel_set_spacing(actions, GUI_SPACE_CONTROL);
+  button(actions, "Cancel", mapping_cancel, gui);
+  button(actions, "Save", mapping_save, gui);
+  Rdialog_open(gui->window, panel, nullptr, nullptr);
+  Rwidget_focus(gui->mapping_inputs[0]);
+}
+
+typedef enum { SELECT_SOURCES, TOGGLE_SIDEBAR, TOGGLE_COLUMN, TOGGLE_PAUSE, MAP_FIELDS, SHOW_HELP, SETTINGS_COUNT } SettingsItem;
 
 static void popup_closed(Rid content, int result, void *context) {
   Gui *gui = context;
@@ -321,6 +389,9 @@ static void popup_closed(Rid content, int result, void *context) {
   case TOGGLE_PAUSE:
     gui->paused = !gui->paused;
     viewport_pause(gui->view, gui->paused);
+    break;
+  case MAP_FIELDS:
+    gui->open_mapping = true;
     break;
   case SHOW_HELP:
     workspace_help(0, gui);
@@ -381,6 +452,7 @@ static void open_popup(Rid anchor, void *context) {
     gui->sidebar_visible ? "Hide sidebar (s)" : "Show sidebar (s)",
     gui->show_source ? "Hide Source column" : "Show Source column",
     gui->paused ? "Resume updates" : "Pause updates",
+    "Field to column mapping…",
     "Keyboard shortcuts (F1)",
   };
   gui->popup_count = gear ? SETTINGS_COUNT : LOG_LEVEL_COUNT + 1;
@@ -433,6 +505,8 @@ bool workspace_popup_key(Gui *gui, RKey key, bool shift) {
 bool workspace_build(Gui *gui, const GuiTab *initial) {
   /* A distant log jump should paint its destination immediately. */
   Raccessibility_set_reduce_motion(R_TRUE);
+  field_mapping_load(&gui->mapping);
+  viewport_set_mapping(gui->view, &gui->mapping);
   gui->window = Rwindow_create("Log viewer", 1280, 820, R_WINDOW_DEFAULT);
   if (gui->window == R_INVALID_ID) return false;
   Rwindow_set_min_size(gui->window, 720, 480);
@@ -486,6 +560,8 @@ bool workspace_build(Gui *gui, const GuiTab *initial) {
   Rid workspace = Rwidget_add_child(root, Rwidget_create(R_WIDGET_SPLITTER));
   Rsplitter_set_orientation(workspace, R_HORIZONTAL);
   Rsplitter_set_min_pane_size(workspace, 208);
+  Rwidget_set_focusable(workspace, R_TRUE);
+  Rwidget_set_accessible_name(workspace, "Resize sidebar and log view");
   Rslot_set_fill(workspace, 1);
   Rslot_set_padding(workspace, GUI_SPACE_EDGE, 0, GUI_SPACE_EDGE, 0);
   gui->sidebar = Rwidget_add_child(workspace, Rwidget_create(R_WIDGET_SPLITTER));
@@ -546,6 +622,10 @@ bool workspace_build(Gui *gui, const GuiTab *initial) {
 }
 
 void workspace_refresh(Gui *gui) {
+  if (gui->open_mapping) {
+    gui->open_mapping = false;
+    mapping_dialog(gui);
+  }
   /* Native input dispatch may still need the window after a quit keystroke. */
   if (gui->quit_requested) {
     Rwindow_set_close_callback(gui->window, nullptr, nullptr);
