@@ -1,21 +1,15 @@
 diff --git a/src/widgets/splitter.c b/src/widgets/splitter.c
-index 2250304..58f7879 100644
+index 22503048..93aeb714 100644
 --- a/src/widgets/splitter.c
 +++ b/src/widgets/splitter.c
-@@ -81,6 +81,10 @@ static void rvn_splitter_arrange(rvn_widget_t* widget) {
- 		seen++;
- 		/* the last pane takes what is left, so rounding never leaves a gap */
+@@ -83,2 +83,6 @@ static void rvn_splitter_arrange(rvn_widget_t* widget) {
  		size = seen == panes ? rvn_maxf(0.0f, main_size - position) : floorf(available * rvn_splitter_weight(child) / total + 0.5f);
 +		if (panes == 2 && seen == 1) {
 +			float minimum = rvn_minf(((const rvn_splitter_t*)widget)->min_pane, available * 0.5f);
 +			size = rvn_clampf(size, minimum, available - minimum);
 +		}
  		if (horizontal) rvn_widget_arrange_slot(child, rvn_rect(position, 0.0f, size, cross_size));
- 		else rvn_widget_arrange_slot(child, rvn_rect(0.0f, position, cross_size, size));
- 		position += size + handle;
-@@ -142,6 +146,22 @@ static int rvn_splitter_event(rvn_widget_t* widget, const REvent* event) {
- 	uint32_t i;
- 
+@@ -144,2 +148,18 @@ static int rvn_splitter_event(rvn_widget_t* widget, const REvent* event) {
  	switch (event->type) {
 +		case R_EVENT_KEY_DOWN: {
 +			RKey decrease = horizontal ? R_KEY_LEFT : R_KEY_UP;
@@ -34,15 +28,16 @@ index 2250304..58f7879 100644
 +			return R_TRUE;
 +		}
  		case R_EVENT_MOUSE_DOWN: {
- 			int handle = rvn_splitter_handle_at(widget, event->local_x, event->local_y);
- 			if (event->button != R_MOUSE_LEFT || handle < 0) return R_FALSE;
-@@ -204,7 +224,8 @@ static void rvn_splitter_paint_overlay(rvn_widget_t* widget, RPainter* painter)
- 	int count = (int)rvn_splitter_pane_count(widget) - 1, i;
- 	for (i = 0; i < count; i++) {
+@@ -206,3 +226,4 @@ static void rvn_splitter_paint_overlay(rvn_widget_t* widget, RPainter* painter)
  		rvn_rect_t rect, line;
 -		int hot = i == splitter->drag_handle || (i == splitter->hot_handle && splitter->drag_handle < 0);
 +		int hot = i == splitter->drag_handle || (i == splitter->hot_handle && splitter->drag_handle < 0)
 +			|| (count == 1 && (widget->flags & RVN_WF_FOCUSED));
  		if (!rvn_splitter_handle_rect(widget, i, &rect, NULL, NULL)) continue;
- 		if (hot && rvn_widget_glass(widget)) {
- 			/* a short grip in the middle of the handle */
+@@ -216,4 +237,4 @@ static void rvn_splitter_paint_overlay(rvn_widget_t* widget, RPainter* painter)
+ 			rvn_paint_rect(painter, rect, rvn_widget_color(widget, R_COLOR_ACCENT));
+-		} else if (!rvn_widget_glass(widget)) {
+-			/* at rest, a thin line in the middle of the handle */
++		} else if (!horizontal && !rvn_widget_glass(widget)) {
++			/* at rest, separate stacked panes with a thin line */
+ 			line = horizontal ? rvn_rect(rect.x + floorf(rect.w * 0.5f), rect.y, 1.0f, rect.h)

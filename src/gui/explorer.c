@@ -166,6 +166,7 @@ Explorer *explorer_create(Rid workspace, ExplorerCallback callback, void *contex
   Rslot_set_valign(heading, R_VALIGN_CENTER);
   Rslot_set_fill(heading, 1.0f);
   Rslot_set_fill(explorer->tree, 1.0f);
+  Rwidget_set_color(explorer->tree, R_COLOR_BORDER, 0, 0, 0, 0);
   Rbutton_set_clicked_callback(button, reconnect, explorer);
   Rtree_view_set_selection_changed_callback(explorer->tree, select_item, explorer);
   Rtree_view_set_activated_callback(explorer->tree, select_item, explorer);

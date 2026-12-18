@@ -35,7 +35,9 @@ selector to toggle levels. Press `s` to
 show or hide the source tree. Use the gear menu to toggle the **Source** column
 or pause display updates while indexing continues.
 
-The **Message** column shows the original log record. Double-click a row or press
+The gear menu also offers **Field to column mapping…**. Enter JSON field paths for Level and Message and up to two additional columns (for example, `applevel` for Level or `request.id` for an additional column). Clear a path to restore its default; missing fields fall back to the detected level, original message, or an empty additional cell. Mappings are saved in the user configuration and affect the display only; severity filtering uses the detected level.
+
+The **Message** column shows the original log record by default. Double-click a row or press
 Enter to inspect the full record. Press `f` to toggle follow. The footer shows
 **Following** or **Follow off** beside the record counts when sources are open.
 Press Shift+G or End to jump to the newest record and enable follow. Following
