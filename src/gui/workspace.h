@@ -8,6 +8,8 @@
 
 typedef struct {
   Viewport *view;
+  FieldMapping mapping;
+  Rid mapping_inputs[FIELD_MAPPING_COUNT], mapping_error;
   GuiTabs *tabs;
   Inspector *inspector;
   Explorer *explorer;
@@ -17,7 +19,7 @@ typedef struct {
   Rid window, table, input, follow, status_label, source_label, empty, gear, severity, severity_label;
   Rid popup, popup_anchor, popup_items[LOG_LEVEL_COUNT + 1];
   int popup_count;
-  bool show_source, sidebar_visible, choosing_sources, select_sources, quit_requested;
+  bool show_source, sidebar_visible, choosing_sources, select_sources, quit_requested, open_mapping;
   size_t input_count;
   bool paused, syncing, restore, pending_g, skip_slash, confirming, restore_scroll;
   int shown, first_painted;

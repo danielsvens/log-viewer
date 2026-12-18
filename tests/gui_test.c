@@ -448,7 +448,7 @@ static void test_interaction(void) {
 
   Rwidget_focus(gui.gear);
   key(&gui, R_KEY_ENTER, 0);
-  assert(gui.popup_count == 5);
+  assert(gui.popup_count == 6);
   key(&gui, R_KEY_ESCAPE, 0);
   assert(!gui.popup_count && Rwindow_get_focused_widget(gui.window) == gui.gear);
   key(&gui, R_KEY_ENTER, 0);
@@ -473,15 +473,15 @@ static void test_interaction(void) {
   assert(Rwindow_get_focused_widget(gui.window) == gui.severity);
 
   double paint_deadline = seconds() + 3;
-  const char *message = Rtable_get_cell(gui.table, 0, COLUMN_MESSAGE);
+  const char *message = Rtable_get_cell(gui.table, 0, 3);
   while (strcmp(message, "{\"level\":\"error\",\"message\":\"needle \\u006Eeedle\"}")) {
     frame(&gui);
     assert(seconds() < paint_deadline);
-    message = Rtable_get_cell(gui.table, 0, COLUMN_MESSAGE);
+    message = Rtable_get_cell(gui.table, 0, 3);
   }
   assert(gui.cell_style.available && gui.cell_style.json && gui.cell_style.level == LOG_LEVEL_ERROR);
 
-  const char *warning = Rtable_get_cell(gui.table, 2, COLUMN_MESSAGE);
+  const char *warning = Rtable_get_cell(gui.table, 2, 3);
   assert(!strcmp(warning, "[WARN] retry"));
   assert(gui.cell_style.available && !gui.cell_style.json && gui.cell_style.level == LOG_LEVEL_WARN);
 
@@ -553,7 +553,7 @@ static void test_interaction(void) {
 
   Rwidget_focus(gui.gear);
   key(&gui, R_KEY_ENTER, 0);
-  assert(gui.popup_count == 5);
+  assert(gui.popup_count == 6);
   for (int i = 0; i < 3; i++) key(&gui, R_KEY_DOWN, 0);
   key(&gui, R_KEY_ENTER, 0);
   assert(gui.paused && !gui.popup_count);
@@ -725,10 +725,106 @@ static void benchmark_saved(const char *path, int rows) {
   close_workspace(&gui, search);
 }
 
+static void wait_cell(Gui *gui, int row, int column, const char *expected) {
+  double deadline = seconds() + 5;
+  while (strcmp(Rtable_get_cell(gui->table, row, column), expected)) {
+    frame(gui);
+    if (seconds() >= deadline) {
+      fprintf(stderr, "row %d col %d expected %s got %s\n", row, column, expected, Rtable_get_cell(gui->table, row, column));
+      abort();
+    }
+  }
+}
+
+static void open_mapping(Gui *gui) {
+  Rwidget_focus(gui->gear);
+  key(gui, R_KEY_ENTER, 0);
+  for (int i = 0; i < 4; i++) key(gui, R_KEY_DOWN, 0);
+  key(gui, R_KEY_ENTER, 0);
+  frame(gui);
+  assert(Rwindow_has_dialog(gui->window));
+}
+
+static void test_mapping(void) {
+  char config[] = "/tmp/gui-mapping-config-XXXXXX", path[] = "/tmp/gui-mapping-log-XXXXXX";
+  assert(mkdtemp(config) && !setenv("XDG_CONFIG_HOME", config, 1));
+  assert(close(mkstemp(path)) == 0);
+  append(path, "{\"applevel\":\"NOTICE\",\"message\":\"hello\",\"request\":{\"id\":42}}\nINFO fallback\n");
+  char long_message[701], long_record[800];
+  memset(long_message, 'a', 700);
+  memcpy(long_message + 600, "tail", 4);
+  long_message[700] = 0;
+  snprintf(long_record, sizeof(long_record), "{\"message\":\"%s\"}\n", long_message);
+  append(path, long_record);
+
+  Search *search;
+  assert(search_open(&search, path, "", true) == SOURCE_OPENED);
+  Gui gui = { 0 };
+  open_workspace(&gui, search);
+  workspace_present_sources(&gui, 1, path);
+  await_count(&gui, 3);
+
+  open_mapping(&gui);
+  Rtext_input_set_text(gui.mapping_inputs[0], "  applevel \t");
+  Rtext_input_set_text(gui.mapping_inputs[1], "message");
+  Rtext_input_set_text(gui.mapping_inputs[2], "request.id");
+  Rtext_input_set_text(gui.mapping_inputs[3], "   ");
+  Rwidget_focus(gui.mapping_inputs[3]);
+  key(&gui, R_KEY_TAB, 0);
+  key(&gui, R_KEY_TAB, 0);
+  key(&gui, R_KEY_ENTER, 0);
+  assert(!Rwindow_has_dialog(gui.window));
+  assert(Rtable_get_column_count(gui.table) == 4);
+  wait_cell(&gui, 0, 1, "NOTICE");
+  wait_cell(&gui, 0, 2, "42");
+  wait_cell(&gui, 0, 3, "hello");
+  wait_cell(&gui, 1, 1, "info");
+  wait_cell(&gui, 1, 2, "");
+  wait_cell(&gui, 1, 3, "INFO fallback");
+  wait_cell(&gui, 2, 3, long_message);
+
+  viewport_pan(gui.view, 600);
+  wait_cell(&gui, 2, 3, long_message + 600);
+  viewport_pan(gui.view, 0);
+  wait_cell(&gui, 0, 3, "hello");
+  assert(!strcmp(Rtable_get_cell(gui.table, 0, 0), "1"));
+
+  Rtable_set_selected(gui.table, 0);
+  Rwidget_focus(gui.table);
+  Rid editor = open_inspector(&gui);
+  assert(strstr(Rtext_editor_get_text(editor), "applevel"));
+  assert(strstr(Rtext_editor_get_text(editor), "request"));
+  key(&gui, R_KEY_ESCAPE, 0);
+
+  FieldMapping loaded;
+  field_mapping_load(&loaded);
+  assert(!strcmp(loaded.paths[0], "applevel") && !strcmp(loaded.paths[2], "request.id") && !*loaded.paths[3]);
+
+  open_mapping(&gui);
+  for (size_t i = 0; i < FIELD_MAPPING_COUNT; i++) Rtext_input_set_text(gui.mapping_inputs[i], "");
+  Rwidget_focus(gui.mapping_inputs[3]);
+  key(&gui, R_KEY_TAB, 0);
+  key(&gui, R_KEY_TAB, 0);
+  key(&gui, R_KEY_ENTER, 0);
+  assert(Rtable_get_column_count(gui.table) == 3);
+  wait_cell(&gui, 0, 2, "{\"applevel\":\"NOTICE\",\"message\":\"hello\",\"request\":{\"id\":42}}");
+  field_mapping_load(&loaded);
+  for (size_t i = 0; i < FIELD_MAPPING_COUNT; i++) assert(!*loaded.paths[i]);
+
+  close_workspace(&gui, search);
+  assert(!unlink(path));
+  char config_file[sizeof(config) + 32], config_dir[sizeof(config) + 16];
+  snprintf(config_file, sizeof(config_file), "%s/log-viewer/field-mapping", config);
+  snprintf(config_dir, sizeof(config_dir), "%s/log-viewer", config);
+  assert(!unlink(config_file) && !rmdir(config_dir) && !rmdir(config));
+}
+
 int main(int argc, char **argv) {
   RInitDesc desc = { .backend = R_BACKEND_NULL, .headless = R_TRUE, .worker_threads = -1 };
   assert(Rinit_ex(&desc));
   if (argc == 1) {
+    test_mapping();
+    assert(Rinit_ex(&desc));
     test_interaction();
     assert(Rinit_ex(&desc));
     test_saved_query_writers();
