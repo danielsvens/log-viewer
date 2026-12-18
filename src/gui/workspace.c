@@ -316,12 +316,15 @@ static void mapping_save(Rid widget, void *context) {
   FieldMapping mapping = { 0 };
   for (size_t i = 0; i < FIELD_MAPPING_COUNT; i++) {
     const char *text = Rtext_input_get_text(gui->mapping_inputs[i]);
-    if (strlen(text) >= FIELD_PATH_SIZE || strpbrk(text, "\r\n")) {
+    while (*text == ' ' || *text == '\t') text++;
+    size_t length = strlen(text);
+    while (length && (text[length - 1] == ' ' || text[length - 1] == '\t')) length--;
+    if (length >= FIELD_PATH_SIZE || memchr(text, '\r', length) || memchr(text, '\n', length)) {
       Rlabel_set_text(gui->mapping_error, "Field paths must be shorter than 128 bytes and fit on one line.");
       Rwidget_set_visibility(gui->mapping_error, R_VISIBLE);
       return;
     }
-    strcpy(mapping.paths[i], text);
+    memcpy(mapping.paths[i], text, length);
   }
   if (!field_mapping_save(&mapping)) {
     char error[256];

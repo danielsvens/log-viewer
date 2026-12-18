@@ -750,16 +750,23 @@ static void test_mapping(void) {
   assert(mkdtemp(config) && !setenv("XDG_CONFIG_HOME", config, 1));
   assert(close(mkstemp(path)) == 0);
   append(path, "{\"applevel\":\"NOTICE\",\"message\":\"hello\",\"request\":{\"id\":42}}\nINFO fallback\n");
+  char long_message[701], long_record[800];
+  memset(long_message, 'a', 700);
+  memcpy(long_message + 600, "tail", 4);
+  long_message[700] = 0;
+  snprintf(long_record, sizeof(long_record), "{\"message\":\"%s\"}\n", long_message);
+  append(path, long_record);
   Search *search;
   assert(search_open(&search, path, "", true) == SOURCE_OPENED);
   Gui gui = { 0 };
   open_workspace(&gui, search);
   workspace_present_sources(&gui, 1, path);
-  await_count(&gui, 2);
+  await_count(&gui, 3);
   open_mapping(&gui);
-  Rtext_input_set_text(gui.mapping_inputs[0], "applevel");
+  Rtext_input_set_text(gui.mapping_inputs[0], "  applevel \t");
   Rtext_input_set_text(gui.mapping_inputs[1], "message");
   Rtext_input_set_text(gui.mapping_inputs[2], "request.id");
+  Rtext_input_set_text(gui.mapping_inputs[3], "   ");
   Rwidget_focus(gui.mapping_inputs[3]);
   key(&gui, R_KEY_TAB, 0);
   key(&gui, R_KEY_TAB, 0);
@@ -772,6 +779,11 @@ static void test_mapping(void) {
   wait_cell(&gui, 1, 1, "info");
   wait_cell(&gui, 1, 2, "");
   wait_cell(&gui, 1, 3, "INFO fallback");
+  wait_cell(&gui, 2, 3, long_message);
+  viewport_pan(gui.view, 600);
+  wait_cell(&gui, 2, 3, long_message + 600);
+  viewport_pan(gui.view, 0);
+  wait_cell(&gui, 0, 3, "hello");
   assert(!strcmp(Rtable_get_cell(gui.table, 0, 0), "1"));
   Rtable_set_selected(gui.table, 0);
   Rwidget_focus(gui.table);
@@ -781,7 +793,7 @@ static void test_mapping(void) {
   key(&gui, R_KEY_ESCAPE, 0);
   FieldMapping loaded;
   field_mapping_load(&loaded);
-  assert(!strcmp(loaded.paths[0], "applevel") && !strcmp(loaded.paths[2], "request.id"));
+  assert(!strcmp(loaded.paths[0], "applevel") && !strcmp(loaded.paths[2], "request.id") && !*loaded.paths[3]);
   open_mapping(&gui);
   for (size_t i = 0; i < FIELD_MAPPING_COUNT; i++) Rtext_input_set_text(gui.mapping_inputs[i], "");
   Rwidget_focus(gui.mapping_inputs[3]);
@@ -793,7 +805,11 @@ static void test_mapping(void) {
   field_mapping_load(&loaded);
   for (size_t i = 0; i < FIELD_MAPPING_COUNT; i++) assert(!*loaded.paths[i]);
   close_workspace(&gui, search);
-  unlink(path);
+  assert(!unlink(path));
+  char config_file[sizeof(config) + 32], config_dir[sizeof(config) + 16];
+  snprintf(config_file, sizeof(config_file), "%s/log-viewer/field-mapping", config);
+  snprintf(config_dir, sizeof(config_dir), "%s/log-viewer", config);
+  assert(!unlink(config_file) && !rmdir(config_dir) && !rmdir(config));
 }
 
 int main(int argc, char **argv) {

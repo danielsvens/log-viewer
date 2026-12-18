@@ -73,7 +73,7 @@ static size_t read_rows(
     memset(row->mapped, 0, sizeof(row->mapped));
     for (size_t m = 0; m < FIELD_MAPPING_COUNT; m++) {
       JsonFieldSpan field;
-      if (*mapping->paths[m] && json_workspace_log_field(json, mapping->paths[m], &field) == JSON_FIELD_FOUND) {
+      if (m != 1 && *mapping->paths[m] && json_workspace_log_field(json, mapping->paths[m], &field) == JSON_FIELD_FOUND) {
         size_t n = field.length < sizeof(row->fields[m]) - 1 ? field.length : sizeof(row->fields[m]) - 1;
         while (n < field.length && n && ((unsigned char)field.text[n] & 0xc0) == 0x80) n--;
         for (size_t j = 0; j < n; j++) {
@@ -87,6 +87,12 @@ static size_t read_rows(
 
     const char *message = record.text;
     size_t length = buffer->length;
+    JsonFieldSpan field;
+    bool mapped_message = *mapping->paths[1] && json_workspace_log_field(json, mapping->paths[1], &field) == JSON_FIELD_FOUND;
+    if (mapped_message) {
+      message = field.text;
+      length = field.length;
+    }
     size_t offset = horizontal > length ? length : horizontal;
     while (offset < length && ((unsigned char)message[offset] & 0xc0) == 0x80) offset++;
     size_t end = length - offset > PREVIEW_BYTES ? offset + PREVIEW_BYTES : length;
@@ -98,7 +104,7 @@ static size_t read_rows(
     row->message[end - offset] = 0;
     snprintf(row->number, sizeof(row->number), "%" PRIu64, record.id);
     row->source = record.source ? record.source : "";
-    row->json = !offset && json->root != nullptr;
+    row->json = !mapped_message && !offset && json->root != nullptr;
   }
   return count;
 }
@@ -363,10 +369,6 @@ const char *viewport_cell(Viewport *view, size_t row, LogColumn column, LogCellS
     if (column == COLUMN_LEVEL && preview->mapped[0]) {
       value = preview->fields[0];
       style->level = LOG_LEVEL_UNKNOWN;
-    }
-    if (column == COLUMN_MESSAGE && preview->mapped[1]) {
-      value = preview->fields[1];
-      style->json = false;
     }
     snprintf(text, sizeof(text), "%s", value);
     pthread_mutex_unlock(&view->lock);
